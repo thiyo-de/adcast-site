@@ -17,6 +17,7 @@ import { AdBlockProvider } from './services/adBlockContext';
 import { ClickAdProvider } from './services/clickAdContext';
 import AdBlockNotice from './components/AdBlockNotice';
 import { computeCategoryCounts, getAvailableCategories } from './constants/categories';
+import { FOOTER_SEO_SUMMARY } from './constants/seoCopy';
 import { buildWatchPath, extractVideoIdFromParam, resetDefaultSEO } from './utils/seo';
 
 function parseRoute(
@@ -474,7 +475,7 @@ export default function App() {
           {currentView !== 'admin' && (
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 border-b border-slate-200/60 dark:border-white/[0.06]">
               <p className="text-[11px] text-slate-400 max-w-xl leading-relaxed">
-                Stream HD trending clips, viral creator leaks, amateur collections, hardcore scenes, and featured cinema online free across mobile and desktop.
+                {FOOTER_SEO_SUMMARY}
               </p>
               <nav aria-label="Footer Categories" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px] font-semibold">
                 {getAvailableCategories(categoryCounts)

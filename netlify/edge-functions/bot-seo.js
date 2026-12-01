@@ -1,4 +1,11 @@
-const SITE_ORIGIN = 'https://hornyleaks.site';
+import {
+  SITE_NAME,
+  SITE_ORIGIN,
+  BOT_NAV_CATEGORIES,
+  getCatalogSeoMeta,
+  buildWebsiteJsonLd
+} from '../../src/constants/seoCopy.js';
+
 const FALLBACK_SUPABASE_URL = 'https://hrvlgnnetoexdbaaebfo.supabase.co';
 const FALLBACK_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imhydmxnbm5ldG9leGRiYWFlYmZvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ0NzMyMTMsImV4cCI6MjExMDA0OTIxM30.ZtBow6MB1bE4eusuSAjuHredn3FaL6y4dkoWnkK3zhM';
 
@@ -109,7 +116,7 @@ export function renderWatchBotHtml(video, origin = SITE_ORIGIN) {
   const description = `${video.title} - Watch in ${quality} in the ${category} collection on HornyLeaks. Rated ${video.rating || 98}% with ${(video.views || 0).toLocaleString()} views.`;
   const imageUrl = /^https?:\/\//i.test(video.thumbnail_url || '') ? video.thumbnail_url.trim() : `${cleanOrigin}/icon.png`;
   const tags = Array.isArray(video.tags) ? video.tags : [];
-  const keywords = Array.from(new Set([...tags, video.title, category, 'viral leaks', 'hd video stream', 'watch online'])).filter(Boolean).join(', ');
+  const keywords = Array.from(new Set([...tags, video.title, category, 'trending indian leaks', 'onlyfans leaks', 'fuck leaks video', 'hd video stream', 'watch online', 'hornyleaks'])).filter(Boolean).join(', ');
   const isoDuration = formatIsoDuration(video.duration, video.duration_seconds);
   const directMediaUrl = [video.stream_url, video.embed_url].find((u) => typeof u === 'string' && /\.(mp4|m3u8|webm)(\?.*)?$/i.test(u));
 
@@ -181,13 +188,9 @@ export function renderCatalogBotHtml({ videos = [], category = 'All', page = 1, 
   const queryStr = params.toString();
   const canonicalUrl = queryStr ? `${cleanOrigin}/?${queryStr}` : `${cleanOrigin}/`;
 
-  const title = isSpecificCat
-    ? `${category} Videos | HornyLeaks`
-    : 'HornyLeaks | Next-Gen Video Streaming';
-  const description = isSpecificCat
-    ? `Watch curated ${category} HD video streams on HornyLeaks.`
-    : 'Watch free HD video streams, viral clips, trending collections, and featured cinema on HornyLeaks.';
+  const { title, description, keywords } = getCatalogSeoMeta(isSpecificCat ? category : 'All');
   const imageUrl = `${cleanOrigin}/icon.png`;
+  const safeWebsiteJsonLd = JSON.stringify(buildWebsiteJsonLd(cleanOrigin)).replace(/</g, '\\u003c');
 
   const itemsHtml = (videos || [])
     .map((v) => {
@@ -196,8 +199,7 @@ export function renderCatalogBotHtml({ videos = [], category = 'All', page = 1, 
     })
     .join('\n');
 
-  const categories = ['Trending', 'Movies', 'Creator Leaks', 'Amateur', 'Hardcore'];
-  const categoriesHtml = categories
+  const categoriesHtml = BOT_NAV_CATEGORIES
     .map((cat) => `<a href="${escapeHtml(cleanOrigin)}/?category=${encodeURIComponent(cat)}">${escapeHtml(cat)}</a>`)
     .join(' | ');
 
@@ -208,11 +210,12 @@ export function renderCatalogBotHtml({ videos = [], category = 'All', page = 1, 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${escapeHtml(title)}</title>
   <meta name="description" content="${escapeHtml(description)}" />
+  <meta name="keywords" content="${escapeHtml(keywords)}" />
   <meta name="robots" content="index, follow" />
   <meta name="rating" content="RTA-5042-1996-1404-40-54-adult" />
   <link rel="canonical" href="${escapeHtml(canonicalUrl)}" />
   <meta property="og:type" content="website" />
-  <meta property="og:site_name" content="HornyLeaks" />
+  <meta property="og:site_name" content="${escapeHtml(SITE_NAME)}" />
   <meta property="og:title" content="${escapeHtml(title)}" />
   <meta property="og:description" content="${escapeHtml(description)}" />
   <meta property="og:image" content="${escapeHtml(imageUrl)}" />
@@ -221,6 +224,7 @@ export function renderCatalogBotHtml({ videos = [], category = 'All', page = 1, 
   <meta name="twitter:title" content="${escapeHtml(title)}" />
   <meta name="twitter:description" content="${escapeHtml(description)}" />
   <meta name="twitter:image" content="${escapeHtml(imageUrl)}" />
+  <script type="application/ld+json">${safeWebsiteJsonLd}</script>
 </head>
 <body>
   <header>

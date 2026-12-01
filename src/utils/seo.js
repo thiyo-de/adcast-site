@@ -1,12 +1,15 @@
 /**
- * Dynamic SEO & OpenGraph Meta Tag Engine for AdCast
- * Updates document.title, OpenGraph, Twitter Cards, and schema.org/VideoObject JSON-LD.
+ * Dynamic SEO & OpenGraph Meta Tag Engine for HornyLeaks
+ * Updates document.title, OpenGraph, Twitter Cards, and schema.org JSON-LD.
  */
 
-const SITE_ORIGIN = 'https://hornyleaks.site';
-const DEFAULT_TITLE = 'HornyLeaks | Next-Gen Video Streaming';
-const DEFAULT_DESCRIPTION = 'Watch free HD video streams, viral clips, trending collections, and featured cinema on HornyLeaks with fast playback.';
-const DEFAULT_IMAGE = `${SITE_ORIGIN}/icon.png`;
+import {
+  SITE_NAME,
+  SITE_ORIGIN,
+  DEFAULT_IMAGE,
+  getCatalogSeoMeta,
+  buildWebsiteJsonLd
+} from '../constants/seoCopy.js';
 
 export function slugifyTitle(title) {
   if (!title || typeof title !== 'string') return '';
@@ -118,11 +121,29 @@ export function formatIsoDuration(duration) {
   return undefined;
 }
 
+function upsertJsonLd(id, data) {
+  let scriptTag = document.getElementById(id);
+  if (!scriptTag) {
+    scriptTag = document.createElement('script');
+    scriptTag.id = id;
+    scriptTag.type = 'application/ld+json';
+    document.head.appendChild(scriptTag);
+  }
+  scriptTag.textContent = JSON.stringify(data);
+}
+
+function removeElementById(id) {
+  const el = document.getElementById(id);
+  if (el && el.parentNode) {
+    el.parentNode.removeChild(el);
+  }
+}
+
 export function updateVideoSEO(video) {
   if (!video) return;
 
-  const pageTitle = `${video.title} | HornyLeaks`;
-  const description = `${video.title} - Watch high-definition ${video.quality || '1080p HD'} ${video.category || 'streaming'} video on HornyLeaks. Rated ${video.rating || 98}% with ${(video.views || 0).toLocaleString()} views.`;
+  const pageTitle = `${video.title} | ${SITE_NAME}`;
+  const description = `${video.title} - Watch high-definition ${video.quality || '1080p HD'} ${video.category || 'streaming'} video on ${SITE_NAME}. Rated ${video.rating || 98}% with ${(video.views || 0).toLocaleString()} views.`;
   const imageUrl = video.thumbnail_url || DEFAULT_IMAGE;
   const loc = getSafeLocationUrl();
   const origin = loc?.origin || SITE_ORIGIN;
@@ -133,9 +154,11 @@ export function updateVideoSEO(video) {
   const baseKeywords = [
     video.title,
     video.category,
-    'viral leaks',
+    'trending indian leaks',
+    'onlyfans leaks',
+    'fuck leaks video',
+    'trending movies',
     'hd video stream',
-    'trending videos',
     'watch online',
     'hornyleaks'
   ];
@@ -156,7 +179,7 @@ export function updateVideoSEO(video) {
   setMetaTag('meta[property="og:image"]', 'property', 'og:image', imageUrl);
   setMetaTag('meta[property="og:url"]', 'property', 'og:url', canonicalUrl);
   setMetaTag('meta[property="og:type"]', 'property', 'og:type', 'video.other');
-  setMetaTag('meta[property="og:site_name"]', 'property', 'og:site_name', 'HornyLeaks');
+  setMetaTag('meta[property="og:site_name"]', 'property', 'og:site_name', SITE_NAME);
 
   // 3. Twitter / X Cards
   setMetaTag('meta[name="twitter:card"]', 'name', 'twitter:card', 'summary_large_image');
@@ -165,14 +188,6 @@ export function updateVideoSEO(video) {
   setMetaTag('meta[name="twitter:image"]', 'name', 'twitter:image', imageUrl);
 
   // 4. Google / Yandex Rich Snippets: schema.org/VideoObject JSON-LD
-  let scriptTag = document.getElementById('adcast-jsonld-video');
-  if (!scriptTag) {
-    scriptTag = document.createElement('script');
-    scriptTag.id = 'adcast-jsonld-video';
-    scriptTag.type = 'application/ld+json';
-    document.head.appendChild(scriptTag);
-  }
-
   const isoDuration = formatIsoDuration(video.duration);
   const directMediaUrl = [video.stream_url, video.embed_url].find(isDirectMediaFile) || null;
   const playerEmbedUrl = video.embed_url || canonicalUrl;
@@ -203,18 +218,14 @@ export function updateVideoSEO(video) {
     jsonLdData.duration = isoDuration;
   }
 
-  scriptTag.textContent = JSON.stringify(jsonLdData);
+  upsertJsonLd('adcast-jsonld-video', jsonLdData);
 }
 
 export function set404SEO() {
-  document.title = 'Stream Not Found | HornyLeaks';
+  document.title = `Stream Not Found | ${SITE_NAME}`;
   setMetaTag('meta[name="robots"]', 'name', 'robots', 'noindex, nofollow');
   setMetaTag('meta[name="description"]', 'name', 'description', 'The requested video stream was not found or was removed.');
-
-  const scriptTag = document.getElementById('adcast-jsonld-video');
-  if (scriptTag && scriptTag.parentNode) {
-    scriptTag.parentNode.removeChild(scriptTag);
-  }
+  removeElementById('adcast-jsonld-video');
 }
 
 export function resetDefaultSEO() {
@@ -231,30 +242,24 @@ export function resetDefaultSEO() {
   const canonicalQuery = canonicalParams.toString();
   const canonicalUrl = canonicalQuery ? `${origin}/?${canonicalQuery}` : `${origin}/`;
 
-  const title = activeCategory && activeCategory !== 'All'
-    ? `${activeCategory} Videos | HornyLeaks`
-    : DEFAULT_TITLE;
-  const description = activeCategory && activeCategory !== 'All'
-    ? `Browse latest ${activeCategory} HD video streams and curated releases on HornyLeaks.`
-    : DEFAULT_DESCRIPTION;
+  const { title, description, keywords } = getCatalogSeoMeta(activeCategory);
 
   document.title = title;
   setMetaTag('meta[name="robots"]', 'name', 'robots', searchTerm ? 'noindex, follow' : 'index, follow');
   setMetaTag('meta[name="description"]', 'name', 'description', description);
-  setMetaTag('meta[name="keywords"]', 'name', 'keywords', 'viral leaks, hd video stream, trending clips, creator leaks, amateur, hardcore, movies, watch online');
+  setMetaTag('meta[name="keywords"]', 'name', 'keywords', keywords);
   setLinkTag('canonical', canonicalUrl);
   setMetaTag('meta[property="og:title"]', 'property', 'og:title', title);
   setMetaTag('meta[property="og:description"]', 'property', 'og:description', description);
   setMetaTag('meta[property="og:image"]', 'property', 'og:image', DEFAULT_IMAGE);
   setMetaTag('meta[property="og:url"]', 'property', 'og:url', canonicalUrl);
   setMetaTag('meta[property="og:type"]', 'property', 'og:type', 'website');
+  setMetaTag('meta[property="og:site_name"]', 'property', 'og:site_name', SITE_NAME);
   setMetaTag('meta[name="twitter:card"]', 'name', 'twitter:card', 'summary_large_image');
   setMetaTag('meta[name="twitter:title"]', 'name', 'twitter:title', title);
   setMetaTag('meta[name="twitter:description"]', 'name', 'twitter:description', description);
   setMetaTag('meta[name="twitter:image"]', 'name', 'twitter:image', DEFAULT_IMAGE);
 
-  const scriptTag = document.getElementById('adcast-jsonld-video');
-  if (scriptTag && scriptTag.parentNode) {
-    scriptTag.parentNode.removeChild(scriptTag);
-  }
+  upsertJsonLd('adcast-jsonld-website', buildWebsiteJsonLd(origin));
+  removeElementById('adcast-jsonld-video');
 }

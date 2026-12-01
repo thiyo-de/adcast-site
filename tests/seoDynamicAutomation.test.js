@@ -115,6 +115,12 @@ test('bot-seo Edge pre-renderer detects social/search bots and renders full Open
   });
   assert.ok(catalogHtml.includes('https://hornyleaks.site/?category=Movies&amp;page=2'));
   assert.ok(catalogHtml.includes('/watch/sample-scene-hd--vid-123'));
+  assert.ok(catalogHtml.includes('"@type":"WebSite"'));
+  assert.ok(catalogHtml.includes('category=Indian%20Leaks'));
+
+  const homeBotHtml = renderCatalogBotHtml({ videos: [], category: 'All', page: 1 });
+  assert.ok(homeBotHtml.includes('Free Indian, OnlyFans, Fuck Leaks &amp; Movies | HornyLeaks'));
+  assert.ok(homeBotHtml.includes('OnlyFans sex videos, fuck leaks'));
 });
 
 test('seo.js sets per-route canonicals and brand default image, and static HTML/Netlify config are wired', () => {
@@ -159,6 +165,14 @@ test('seo.js sets per-route canonicals and brand default image, and static HTML/
   assert.equal(linkStore.canonical.getAttribute('href'), 'https://hornyleaks.site/?category=Movies&page=2');
   assert.equal(metaStore['og:image'].getAttribute('content'), 'https://hornyleaks.site/icon.png');
   assert.equal(metaStore.robots.getAttribute('content'), 'index, follow');
+  assert.match(globalThis.document.title, /Trending Full Movies/i);
+  const websiteLd = JSON.parse(metaStore['adcast-jsonld-website'].textContent);
+  assert.equal(websiteLd['@type'], 'WebSite');
+  assert.equal(websiteLd.name, 'HornyLeaks');
+
+  const manifestJson = JSON.parse(fs.readFileSync(path.join(rootDir, 'public', 'manifest.json'), 'utf8'));
+  assert.equal(manifestJson.name, 'HornyLeaks');
+  assert.doesNotMatch(manifestJson.description, /cinematic animations|dark obsidian luxury/i);
 
   updateVideoSEO({
     id: 'abc-123',
