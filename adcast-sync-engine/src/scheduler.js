@@ -127,16 +127,55 @@ export function calculateNextCronRun(cronExpr = '0 */4 * * *', timezone = DEFAUL
 }
 
 /**
+ * Upserts a source_schedules row, retrying without run_state if the schema lacks that column.
+ * Checks Supabase's returned `{ error }` directly because supabase-js resolves errors instead of throwing.
+ */
+export async function upsertSourceSchedule(db, scheduleId, payload = {}, runState = null) {
+  if (!db || !scheduleId) return { ok: false, skipped: true };
+
+  const baseRow = {
+    source_id: scheduleId,
+    ...payload,
+    updated_at: new Date().toISOString()
+  };
+
+  const tryUpsert = async (row) => {
+    const res = await db
+      .from('source_schedules')
+      .upsert(row, { onConflict: 'source_id' });
+    if (res?.error) {
+      throw new Error(res.error.message || 'source_schedules upsert failed');
+    }
+    return true;
+  };
+
+  try {
+    await tryUpsert(runState ? { ...baseRow, run_state: runState } : baseRow);
+    return { ok: true, usedRunState: Boolean(runState) };
+  } catch (err) {
+    if (runState && err?.message && err.message.includes('run_state')) {
+      try {
+        await tryUpsert(baseRow);
+        return { ok: true, usedRunState: false };
+      } catch (fallbackErr) {
+        return { ok: false, error: fallbackErr };
+      }
+    }
+    return { ok: false, error: err };
+  }
+}
+
+/**
  * Evaluates and returns all sources that are due for execution (or a specific targeted source)
  */
-export async function getDueSources(filterSourceId = null) {
-  const db = getDbClient();
+export async function getDueSources(filterSourceId = null, dbOverride = null) {
+  const db = dbOverride || getDbClient();
   const nowIso = new Date().toISOString();
 
   try {
     // 1. Direct single source targeting (e.g. Admin "Fetch Now")
     if (filterSourceId && filterSourceId !== 'all') {
-      const { data: directSource, error: directErr } = await db
+      const { data: directSource } = await db
         .from('crawler_sources')
         .select('*')
         .eq('id', filterSourceId)
@@ -183,26 +222,32 @@ export async function getDueSources(filterSourceId = null) {
         cron_expression: s.cron_expression || '0 */6 * * *'
       }));
 
-    // 3. Self-Healing Discovery: Check if crawler_sources has enabled sources without an active schedule entry
+    // 3. Self-Healing Discovery: Find enabled sources that have no source_schedules row (or all when filterSourceId === 'all')
     const { data: allEnabledSources } = await db
       .from('crawler_sources')
       .select('*')
       .eq('is_enabled', true);
 
     if (allEnabledSources && allEnabledSources.length > 0) {
-      const existingScheduledIds = new Set(scheduledSources.map(s => s.id));
-      const unmappedSources = allEnabledSources.filter(s => !existingScheduledIds.has(s.id));
+      let existingScheduledIds;
+      if (filterSourceId === 'all') {
+        existingScheduledIds = new Set(scheduledSources.map(s => s.id));
+      } else {
+        const { data: allScheduleRows } = await db
+          .from('source_schedules')
+          .select('source_id');
+        existingScheduledIds = new Set((allScheduleRows || []).map(r => r.source_id));
+      }
 
-      if (filterSourceId === 'all' || dueSchedules?.length === 0) {
-        for (const unscheduled of unmappedSources) {
-          scheduledSources.push({
-            ...unscheduled,
-            schedule_id: unscheduled.id,
-            source_id: unscheduled.id,
-            timezone: DEFAULT_TIMEZONE,
-            cron_expression: '0 */6 * * *'
-          });
-        }
+      const unmappedSources = allEnabledSources.filter(s => !existingScheduledIds.has(s.id));
+      for (const unscheduled of unmappedSources) {
+        scheduledSources.push({
+          ...unscheduled,
+          schedule_id: unscheduled.id,
+          source_id: unscheduled.id,
+          timezone: DEFAULT_TIMEZONE,
+          cron_expression: '0 */6 * * *'
+        });
       }
     }
 
@@ -224,28 +269,14 @@ export async function processSource(source) {
 
   // Acquire run lease lock so concurrent scheduler ticks do not overlap execution
   if (scheduleId) {
-    try {
-      await db
-        .from('source_schedules')
-        .upsert({
-          source_id: scheduleId,
-          run_state: 'running',
-          next_run_at: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
-          updated_at: new Date().toISOString()
-        }, { onConflict: 'source_id' });
-    } catch (lockErr) {
-      if (lockErr.message && lockErr.message.includes('run_state')) {
-        try {
-          await db
-            .from('source_schedules')
-            .upsert({
-              source_id: scheduleId,
-              next_run_at: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
-              updated_at: new Date().toISOString()
-            }, { onConflict: 'source_id' });
-        } catch {}
-      }
-      console.warn('    [LOCK NOTICE] Could not acquire temporary schedule lease:', lockErr.message);
+    const lockRes = await upsertSourceSchedule(
+      db,
+      scheduleId,
+      { next_run_at: new Date(Date.now() + 15 * 60 * 1000).toISOString() },
+      'running'
+    );
+    if (!lockRes.ok && !lockRes.skipped) {
+      console.warn('    [LOCK NOTICE] Could not acquire temporary schedule lease:', lockRes.error?.message || lockRes.error);
     }
   }
 
@@ -310,30 +341,17 @@ export async function processSource(source) {
   } finally {
     // Release lease and schedule next run time
     if (scheduleId) {
-      try {
-        await db
-          .from('source_schedules')
-          .upsert({
-            source_id: scheduleId,
-            run_state: 'idle',
-            last_run_at: new Date().toISOString(),
-            next_run_at: calculateNextCronRun(source.cron_expression, source.timezone),
-            updated_at: new Date().toISOString()
-          }, { onConflict: 'source_id' });
-      } catch (schedErr) {
-        if (schedErr.message && schedErr.message.includes('run_state')) {
-          try {
-            await db
-              .from('source_schedules')
-              .upsert({
-                source_id: scheduleId,
-                last_run_at: new Date().toISOString(),
-                next_run_at: calculateNextCronRun(source.cron_expression, source.timezone),
-                updated_at: new Date().toISOString()
-              }, { onConflict: 'source_id' });
-          } catch {}
-        }
-        console.warn('    [SCHEDULE NOTICE] Could not release lease and schedule next run:', schedErr.message);
+      const releaseRes = await upsertSourceSchedule(
+        db,
+        scheduleId,
+        {
+          last_run_at: new Date().toISOString(),
+          next_run_at: calculateNextCronRun(source.cron_expression, source.timezone)
+        },
+        'idle'
+      );
+      if (!releaseRes.ok && !releaseRes.skipped) {
+        console.warn('    [SCHEDULE NOTICE] Could not release lease and schedule next run:', releaseRes.error?.message || releaseRes.error);
       }
     }
   }
@@ -398,7 +416,7 @@ export async function runSchedulerTick() {
 }
 
 // Allow direct CLI execution: node src/scheduler.js
-if (process.argv[1].endsWith('scheduler.js')) {
+if (process.argv[1]?.endsWith('scheduler.js')) {
   runSchedulerTick()
     .then(() => process.exit(0))
     .catch((err) => {
