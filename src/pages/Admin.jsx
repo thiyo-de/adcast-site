@@ -1,5 +1,14 @@
 import React, { useState, useEffect } from 'react';
-import { store, parseToEmbedUrl, getThumbnailForUrl, parseDurationToSeconds, formatDuration } from '../services/store';
+import {
+  store,
+  parseToEmbedUrl,
+  getThumbnailForUrl,
+  parseDurationToSeconds,
+  formatDuration,
+  isDirectVideoUrl,
+  needsStreamResolution,
+  resolveStreamUrl
+} from '../services/store';
 import { api, auth, getSupabaseClient } from '../services/supabase';
 import CustomSelect from '../components/CustomSelect';
 import Pagination from '../components/Pagination';
@@ -62,8 +71,7 @@ export default function Admin({ onBack }) {
     quality: '1080p',
     rating: 98,
     tags: 'trending, viral',
-    is_featured: false,
-    is_pinned: false
+    is_featured: false
   });
 
   // Ad Settings State
@@ -75,8 +83,18 @@ export default function Admin({ onBack }) {
 
   // Dead Streams (Quarantine) State
   const [deadVideos, setDeadVideos] = useState([]);
+  const [deadFilter, setDeadFilter] = useState('all');
   const [isPurging, setIsPurging] = useState(false);
   const [isPurgePreviewOpen, setIsPurgePreviewOpen] = useState(false);
+  const [purgeScope, setPurgeScope] = useState('shown');
+  const [purgeProgress, setPurgeProgress] = useState({ done: 0, total: 0 });
+  const [isCheckingDeadHealth, setIsCheckingDeadHealth] = useState(false);
+  const [deadHealthNotice, setDeadHealthNotice] = useState(null);
+  const [previewVideo, setPreviewVideo] = useState(null);
+  const [previewMediaUrl, setPreviewMediaUrl] = useState('');
+  const [isPreviewResolving, setIsPreviewResolving] = useState(false);
+  const [previewError, setPreviewError] = useState(false);
+  const [previewCopied, setPreviewCopied] = useState(false);
 
   // Review Queue (Moderation) State
   const [pendingVideos, setPendingVideos] = useState([]);
@@ -278,8 +296,7 @@ export default function Admin({ onBack }) {
       quality: videoForm.quality || '4K UHD',
       rating: parseInt(videoForm.rating, 10) || 98,
       tags: tagArray,
-      is_featured: videoForm.is_featured,
-      is_pinned: Boolean(videoForm.is_pinned)
+      is_featured: videoForm.is_featured
     };
 
     try {
@@ -300,24 +317,11 @@ export default function Admin({ onBack }) {
         quality: '4K UHD',
         rating: 98,
         tags: 'trending, viral',
-        is_featured: false,
-        is_pinned: false
+        is_featured: false
       });
       await loadData();
     } catch (err) {
       alert(`Failed to save video: ${err.message || 'Database mutation rejected.'}`);
-    }
-  };
-
-  const handleTogglePin = async (vid) => {
-    try {
-      const nextPinned = !vid.is_pinned;
-      await api.updateVideo(vid.id, { is_pinned: nextPinned });
-      setVideos((prev) =>
-        prev.map((v) => (v.id === vid.id ? { ...v, is_pinned: nextPinned } : v))
-      );
-    } catch (err) {
-      alert(`Failed to toggle pin: ${err.message || 'Database mutation rejected.'}`);
     }
   };
 
@@ -332,29 +336,144 @@ export default function Admin({ onBack }) {
     }
   };
 
+  useEffect(() => {
+    let mounted = true;
+    if (!previewVideo) {
+      setPreviewMediaUrl('');
+      setIsPreviewResolving(false);
+      setPreviewError(false);
+      setPreviewCopied(false);
+      return () => {
+        mounted = false;
+      };
+    }
+
+    const raw = previewVideo.stream_url || previewVideo.embed_url || '';
+    const fallbackUrl = parseToEmbedUrl(raw);
+    setPreviewError(false);
+    setPreviewCopied(false);
+    setPreviewMediaUrl(fallbackUrl);
+
+    if (needsStreamResolution(raw)) {
+      setIsPreviewResolving(true);
+      resolveStreamUrl(raw)
+        .then((resolved) => {
+          if (mounted && resolved) {
+            setPreviewMediaUrl(resolved);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (mounted) setIsPreviewResolving(false);
+        });
+    } else {
+      setIsPreviewResolving(false);
+    }
+
+    return () => {
+      mounted = false;
+    };
+  }, [previewVideo]);
+
   const handleRestoreVideo = async (id) => {
     await api.restoreVideo(id);
+    if (previewVideo?.id === id) setPreviewVideo(null);
+    loadData();
+  };
+
+  const handleQuarantineDeadVideo = async (id) => {
+    const res = await api.quarantineVideo(id, 'admin_manual_quarantine');
+    if (res && res.ok === false) {
+      alert(`Failed to quarantine video: ${res.error || 'Database mutation rejected.'}`);
+      return;
+    }
+    if (previewVideo?.id === id) setPreviewVideo(null);
     loadData();
   };
 
   const handleHardDeleteVideo = async (id) => {
     if (window.confirm('Permanently delete this dead stream from the database? This cannot be undone.')) {
       await api.deleteVideo(id);
+      if (previewVideo?.id === id) setPreviewVideo(null);
       loadData();
     }
   };
 
+  const handleTriggerDeadHealthCheck = async () => {
+    setIsCheckingDeadHealth(true);
+    setDeadHealthNotice(null);
+    try {
+      const res = await api.triggerSync();
+      if (res.ok) {
+        setDeadHealthNotice({
+          type: 'success',
+          message: 'Health check & auto-restore job dispatched! Working streams in Dead Streams will auto-restore within ~1–2 minutes.'
+        });
+      } else {
+        setDeadHealthNotice({
+          type: 'info',
+          message: res.message || 'Serverless trigger unconfigured. GitHub Actions automatically runs health check & auto-restore every 30 minutes.'
+        });
+      }
+    } catch (err) {
+      setDeadHealthNotice({ type: 'error', message: err.message });
+    } finally {
+      setIsCheckingDeadHealth(false);
+    }
+  };
+
+  const getDeadTabList = () => {
+    const quarantined = deadVideos.filter(
+      (v) => v.health_state === 'quarantined' || v.health_state === 'dead' || v.is_active === false
+    );
+    const suspect = deadVideos.filter((v) => v.health_state === 'suspect' && v.is_active !== false);
+    const unknown = deadVideos.filter((v) => v.health_state === 'unknown' && v.is_active !== false);
+    if (deadFilter === 'quarantined') return quarantined;
+    if (deadFilter === 'suspect') return suspect;
+    if (deadFilter === 'unknown') return unknown;
+    return deadVideos;
+  };
+
   const handlePurgeAllDeadVideos = async () => {
+    const targets =
+      purgeScope === 'quarantined'
+        ? deadVideos.filter((v) => v.health_state === 'quarantined' || v.health_state === 'dead' || v.is_active === false)
+        : getDeadTabList();
+
+    if (targets.length === 0) {
+      setIsPurgePreviewOpen(false);
+      return;
+    }
+
     try {
       setIsPurging(true);
-      const purgedCount = await api.hardDeleteAllDeadVideos();
+      setPurgeProgress({ done: 0, total: targets.length });
+
+      const allTargetsAreQuarantined = targets.every(
+        (v) => v.is_active === false && (v.health_state === 'quarantined' || v.health_state === 'dead')
+      );
+
+      let deletedCount = 0;
+      if (purgeScope === 'quarantined' && allTargetsAreQuarantined) {
+        const purgedCount = await api.hardDeleteAllDeadVideos();
+        deletedCount = purgedCount ?? targets.length;
+      } else {
+        for (let i = 0; i < targets.length; i++) {
+          await api.deleteVideo(targets[i].id);
+          deletedCount++;
+          setPurgeProgress({ done: i + 1, total: targets.length });
+        }
+      }
+
       setIsPurgePreviewOpen(false);
+      setPreviewVideo(null);
       await loadData();
-      alert(`Successfully purged and suppressed ${purgedCount ?? deadVideos.length} dead stream(s).`);
+      alert(`Successfully hard-deleted and suppressed ${deletedCount} stream(s).`);
     } catch (err) {
-      alert(`Failed to purge dead streams: ${err.message || 'Database mutation rejected.'}`);
+      alert(`Failed to delete dead streams: ${err.message || 'Database mutation rejected.'}`);
     } finally {
       setIsPurging(false);
+      setPurgeProgress({ done: 0, total: 0 });
     }
   };
 
@@ -480,8 +599,7 @@ export default function Admin({ onBack }) {
       quality: v.quality || '4K UHD',
       rating: v.rating || 98,
       tags: Array.isArray(v.tags) ? v.tags.join(', ') : '',
-      is_featured: v.is_featured || false,
-      is_pinned: Boolean(v.is_pinned)
+      is_featured: v.is_featured || false
     });
     setIsAddModalOpen(true);
   };
@@ -930,11 +1048,6 @@ export default function Admin({ onBack }) {
                       </div>
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="font-bold text-xs text-slate-900 dark:text-white line-clamp-2 flex items-center gap-1.5">
-                          {vid.is_pinned && (
-                            <span className="shrink-0 px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-400 border border-amber-500/30 text-[9px] font-black">
-                              PINNED
-                            </span>
-                          )}
                           <span>{vid.title}</span>
                         </div>
                         <div className="flex items-center gap-2 text-[10px]">
@@ -951,20 +1064,7 @@ export default function Admin({ onBack }) {
                       {vid.embed_url}
                     </div>
 
-                    <div className="grid grid-cols-3 gap-2 pt-1 border-t border-slate-200/60 dark:border-white/5">
-                      <button
-                        type="button"
-                        onClick={() => handleTogglePin(vid)}
-                        className={`py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
-                          vid.is_pinned
-                            ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
-                            : 'glass-button text-slate-400 hover:text-amber-400'
-                        }`}
-                        title={vid.is_pinned ? 'Unpin from first row' : 'Pin to first row'}
-                      >
-                        <i className={vid.is_pinned ? 'ri-pushpin-fill text-amber-400' : 'ri-pushpin-line'}></i>
-                        <span>{vid.is_pinned ? 'Pinned' : 'Pin'}</span>
-                      </button>
+                    <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-200/60 dark:border-white/5">
                       <button
                         type="button"
                         onClick={() => handleEditClick(vid)}
@@ -1016,11 +1116,6 @@ export default function Admin({ onBack }) {
                         <td className="p-3.5">
                           <div className="flex items-center gap-2">
                             <span className="font-bold text-slate-900 dark:text-white line-clamp-1">{vid.title}</span>
-                            {vid.is_pinned && (
-                              <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500/15 text-amber-400 border border-amber-500/30 flex items-center gap-1 shadow-sm shadow-amber-500/10">
-                                <i className="ri-pushpin-fill text-[10px]"></i> PINNED (ROW 1)
-                              </span>
-                            )}
                           </div>
                           <div className="text-[11px] text-slate-400 font-mono truncate max-w-md">
                             {vid.embed_url}
@@ -1038,18 +1133,6 @@ export default function Admin({ onBack }) {
                           {(vid.views || 0).toLocaleString()}
                         </td>
                         <td className="p-3.5 text-right space-x-1 whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => handleTogglePin(vid)}
-                            className={`p-2 rounded-xl transition-all cursor-pointer ${
-                              vid.is_pinned
-                                ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30 shadow-sm shadow-amber-500/20'
-                                : 'glass-button hover:text-amber-400'
-                            }`}
-                            title={vid.is_pinned ? 'Unpin video from first row' : 'Pin video to first row cards'}
-                          >
-                            <i className={`${vid.is_pinned ? 'ri-pushpin-fill text-amber-400' : 'ri-pushpin-line'} not-italic text-sm`}></i>
-                          </button>
                           <button
                             type="button"
                             onClick={() => handleEditClick(vid)}
@@ -1787,89 +1870,231 @@ export default function Admin({ onBack }) {
         </div>
       )}
 
-      {/* TAB 5: DEAD STREAMS (QUARANTINE) */}
-      {activeTab === 'quarantine' && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl glass-panel">
-            <div>
-              <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <i className="ri-error-warning-line not-italic text-rose-500"></i>
-                Quarantined Dead Streams ({deadVideos.length})
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                These streams were automatically soft-deleted by the health checker (source removed, 404). They are hidden from your public website. You can review and hard-delete them here.
-              </p>
+      {/* TAB 5: DEAD STREAMS (QUARANTINE, SUSPECT & UNKNOWN) */}
+      {activeTab === 'quarantine' && (() => {
+        const quarantinedVideos = deadVideos.filter(
+          (v) => v.health_state === 'quarantined' || v.health_state === 'dead' || v.is_active === false
+        );
+        const suspectVideos = deadVideos.filter((v) => v.health_state === 'suspect' && v.is_active !== false);
+        const unknownVideos = deadVideos.filter((v) => v.health_state === 'unknown' && v.is_active !== false);
+
+        const filteredDeadVideos =
+          deadFilter === 'quarantined'
+            ? quarantinedVideos
+            : deadFilter === 'suspect'
+            ? suspectVideos
+            : deadFilter === 'unknown'
+            ? unknownVideos
+            : deadVideos;
+
+        const DEAD_FILTER_TABS = [
+          { id: 'all', label: 'All Flagged', count: deadVideos.length },
+          { id: 'quarantined', label: 'Quarantined (Hidden)', count: quarantinedVideos.length },
+          { id: 'suspect', label: 'Suspect (Buffering)', count: suspectVideos.length },
+          { id: 'unknown', label: 'Unknown / Offline', count: unknownVideos.length }
+        ];
+
+        const formatCheckTime = (iso) => {
+          if (!iso) return 'Never checked';
+          try {
+            return new Date(iso).toLocaleString();
+          } catch {
+            return iso;
+          }
+        };
+
+        return (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl glass-panel">
+              <div>
+                <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <i className="ri-error-warning-line not-italic text-rose-500"></i>
+                  Dead & Unhealthy Streams ({deadVideos.length})
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Quarantined streams are hidden from the public site and automatically re-checked every 30 minutes — if a stream works again, it auto-restores.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleTriggerDeadHealthCheck}
+                  disabled={isCheckingDeadHealth}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl glass-button text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  <i className={`${isCheckingDeadHealth ? 'ri-loader-4-line animate-spin' : 'ri-heart-pulse-line'} not-italic text-emerald-500 text-sm`}></i>
+                  {isCheckingDeadHealth ? 'Checking...' : 'Re-Check Health Now'}
+                </button>
+
+                {filteredDeadVideos.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPurgeScope(deadFilter === 'quarantined' ? 'quarantined' : 'shown');
+                      setIsPurgePreviewOpen(true);
+                    }}
+                    disabled={isPurging}
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition-all shadow-sm shadow-rose-600/30 cursor-pointer"
+                  >
+                    <i className="ri-delete-bin-2-line not-italic text-sm"></i>
+                    Delete All Shown ({filteredDeadVideos.length})
+                  </button>
+                )}
+              </div>
             </div>
 
-            {deadVideos.length > 0 && (
-              <button
-                onClick={() => setIsPurgePreviewOpen(true)}
-                disabled={isPurging}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition-all shadow-sm shadow-rose-600/30"
+            {deadHealthNotice && (
+              <div
+                className={`p-3 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+                  deadHealthNotice.type === 'success'
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
+                    : deadHealthNotice.type === 'error'
+                    ? 'bg-rose-500/10 border-rose-500/30 text-rose-400'
+                    : 'bg-amber-500/10 border-amber-500/30 text-amber-400'
+                }`}
               >
-                <i className="ri-delete-bin-2-line not-italic text-sm"></i>
-                Review & Purge All ({deadVideos.length})
-              </button>
+                <span>{deadHealthNotice.message}</span>
+                <button
+                  type="button"
+                  onClick={() => setDeadHealthNotice(null)}
+                  className="text-slate-400 hover:text-white shrink-0"
+                >
+                  <i className="ri-close-line not-italic"></i>
+                </button>
+              </div>
             )}
-          </div>
 
-          {deadVideos.length === 0 ? (
-            <div className="p-12 text-center rounded-2xl glass-panel">
-              <i className="ri-checkbox-circle-line not-italic text-4xl text-emerald-500 mb-2 block"></i>
-              <h3 className="text-sm font-bold text-slate-800 dark:text-white">All Streams Are Healthy!</h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                Zero dead streams found. The health checker will automatically move any broken streams here if a source site removes them.
-              </p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {deadVideos.map((v) => (
-                <div key={v.id} className="p-4 rounded-2xl glass-card flex flex-col justify-between gap-3 border border-rose-500/20">
-                  <div className="flex gap-3">
-                    <img
-                      src={v.thumbnail_url}
-                      alt={v.title}
-                      className="w-24 h-16 object-cover rounded-xl bg-slate-800 shrink-0"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <h4 className="text-xs font-bold text-slate-900 dark:text-white line-clamp-2">
-                        {v.title}
-                      </h4>
-                      <div className="mt-1 flex items-center gap-1 text-[10px] text-rose-500 font-mono">
-                        <i className="ri-error-warning-line not-italic"></i>
-                        {v.dead_reason || 'Source video deleted (404)'}
-                      </div>
-                      <div className="text-[10px] text-slate-400 mt-0.5">
-                        Duration: {v.duration} • Category: {v.category}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between pt-2 border-t border-slate-200/50 dark:border-white/[0.06]">
-                    <button
-                      onClick={() => handleRestoreVideo(v.id)}
-                      className="flex items-center gap-1 text-[11px] font-semibold text-emerald-500 hover:text-emerald-400"
-                      title="Restore back to active public site"
-                    >
-                      <i className="ri-refresh-line not-italic"></i>
-                      Restore to Active
-                    </button>
-
-                    <button
-                      onClick={() => handleHardDeleteVideo(v.id)}
-                      className="flex items-center gap-1 text-[11px] font-semibold text-rose-500 hover:text-rose-400"
-                      title="Permanently remove from database"
-                    >
-                      <i className="ri-delete-bin-line not-italic"></i>
-                      Hard Delete
-                    </button>
-                  </div>
-                </div>
+            {/* Status Filter Pills */}
+            <div className="flex flex-wrap items-center gap-2">
+              {DEAD_FILTER_TABS.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setDeadFilter(f.id)}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${
+                    deadFilter === f.id
+                      ? 'bg-rose-600 text-white shadow-sm shadow-rose-600/30'
+                      : 'glass-button text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <span>{f.label}</span>
+                  <span className={`px-1.5 py-0.2 rounded-full text-[10px] ${deadFilter === f.id ? 'bg-white/20 text-white' : 'bg-slate-200 dark:bg-white/10'}`}>
+                    {f.count}
+                  </span>
+                </button>
               ))}
             </div>
-          )}
-        </div>
-      )}
+
+            {filteredDeadVideos.length === 0 ? (
+              <div className="p-12 text-center rounded-2xl glass-panel">
+                <i className="ri-checkbox-circle-line not-italic text-4xl text-emerald-500 mb-2 block"></i>
+                <h3 className="text-sm font-bold text-slate-800 dark:text-white">No Streams in This Filter</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  All streams matching this health status are clean.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {filteredDeadVideos.map((v) => {
+                  const isHidden = v.is_active === false || v.health_state === 'quarantined' || v.health_state === 'dead';
+                  const stateBadgeClass = isHidden
+                    ? 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+                    : v.health_state === 'suspect'
+                    ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                    : 'bg-purple-500/15 text-purple-300 border-purple-500/30';
+
+                  return (
+                    <div key={v.id} className="p-4 rounded-2xl glass-card flex flex-col justify-between gap-3 border border-rose-500/20">
+                      <div className="flex gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewVideo(v)}
+                          className="relative w-24 h-16 rounded-xl bg-slate-800 overflow-hidden shrink-0 group cursor-pointer"
+                          title="Click to watch & test video"
+                        >
+                          <img
+                            src={v.thumbnail_url}
+                            alt={v.title}
+                            className="w-full h-full object-cover"
+                          />
+                          <div className="absolute inset-0 bg-black/50 opacity-80 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                            <i className="ri-play-circle-fill not-italic text-2xl text-white group-hover:text-rose-400"></i>
+                          </div>
+                        </button>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 mb-1">
+                            <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border ${stateBadgeClass}`}>
+                              {isHidden ? 'Quarantined' : (v.health_state || 'unknown')}
+                            </span>
+                            {!isHidden && (
+                              <span className="text-[9px] font-semibold text-amber-400">Visible on site</span>
+                            )}
+                          </div>
+                          <h4 className="text-xs font-bold text-slate-900 dark:text-white line-clamp-2">
+                            {v.title}
+                          </h4>
+                          <div className="mt-1 flex items-center gap-1 text-[10px] text-rose-500 font-mono truncate">
+                            <i className="ri-error-warning-line not-italic shrink-0"></i>
+                            <span className="truncate">{v.dead_reason || 'Pending health check verification'}</span>
+                          </div>
+                          <div className="text-[10px] text-slate-400 mt-0.5">
+                            Duration: {v.duration} • {v.category}
+                          </div>
+                          <div className="text-[10px] text-slate-500 mt-0.5">
+                            Last Checked: {formatCheckTime(v.last_health_check_at)}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/50 dark:border-white/[0.06]">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewVideo(v)}
+                          className="flex items-center gap-1 text-[11px] font-bold text-cyan-400 hover:text-cyan-300 cursor-pointer"
+                          title="Watch video to test if it works"
+                        >
+                          <i className="ri-play-circle-line not-italic text-sm"></i>
+                          See Video
+                        </button>
+
+                        {isHidden ? (
+                          <button
+                            onClick={() => handleRestoreVideo(v.id)}
+                            className="flex items-center gap-1 text-[11px] font-semibold text-emerald-500 hover:text-emerald-400 cursor-pointer"
+                            title="Restore back to active public site"
+                          >
+                            <i className="ri-refresh-line not-italic"></i>
+                            Restore
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => handleQuarantineDeadVideo(v.id)}
+                            className="flex items-center gap-1 text-[11px] font-semibold text-amber-400 hover:text-amber-300 cursor-pointer"
+                            title="Hide from public website immediately"
+                          >
+                            <i className="ri-eye-off-line not-italic"></i>
+                            Hide
+                          </button>
+                        )}
+
+                        <button
+                          onClick={() => handleHardDeleteVideo(v.id)}
+                          className="flex items-center gap-1 text-[11px] font-semibold text-rose-500 hover:text-rose-400 cursor-pointer"
+                          title="Permanently remove from database"
+                        >
+                          <i className="ri-delete-bin-line not-italic"></i>
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Add / Edit Video Modal */}
       {isAddModalOpen && (
@@ -1993,19 +2218,6 @@ export default function Admin({ onBack }) {
                 </label>
               </div>
 
-              <div className="flex items-center gap-2 pt-1">
-                <input
-                  type="checkbox"
-                  id="pin"
-                  checked={videoForm.is_pinned}
-                  onChange={(e) => setVideoForm({ ...videoForm, is_pinned: e.target.checked })}
-                  className="rounded bg-slate-100 dark:bg-white/[0.05] border-slate-300 dark:border-white/10 text-amber-500 focus:ring-0"
-                />
-                <label htmlFor="pin" className="text-xs text-amber-500 dark:text-amber-400 font-semibold flex items-center gap-1 cursor-pointer">
-                  <i className="ri-pushpin-fill text-xs"></i> Pin to First Row Cards on Homepage
-                </label>
-              </div>
-
               <div className="flex justify-end gap-2 pt-4">
                 <button
                   type="button"
@@ -2026,14 +2238,173 @@ export default function Admin({ onBack }) {
         </div>
       )}
 
+      {/* Admin Ad-Free Video Preview Modal (See Video) */}
+      {previewVideo && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md animate-fade-in overflow-y-auto">
+          <div className="w-full max-w-3xl max-h-[92vh] overflow-y-auto flex flex-col p-5 sm:p-6 rounded-3xl bg-white dark:bg-[#0F1320] border border-slate-200 dark:border-white/15 shadow-2xl text-slate-900 dark:text-white my-auto space-y-4">
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200 dark:border-white/10">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2 mb-1">
+                  <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase bg-rose-500/15 text-rose-400 border border-rose-500/30">
+                    {previewVideo.health_state || 'unknown'}
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    {previewVideo.category} • {previewVideo.duration}
+                  </span>
+                </div>
+                <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                  {previewVideo.title}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewVideo(null)}
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-white/10 text-slate-500 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
+                aria-label="Close preview"
+              >
+                <i className="ri-close-line text-base not-italic"></i>
+              </button>
+            </div>
+
+            {/* Ad-Free Test Player */}
+            <div className="relative w-full aspect-video bg-black rounded-2xl overflow-hidden border border-white/10">
+              {isPreviewResolving ? (
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-xs text-slate-300">
+                  <div className="w-8 h-8 border-2 border-rose-500 border-t-transparent rounded-full animate-spin" />
+                  <span>Resolving video stream...</span>
+                </div>
+              ) : previewError ? (
+                <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center space-y-2 bg-black/95">
+                  <i className="ri-error-warning-fill not-italic text-3xl text-rose-500"></i>
+                  <div className="text-sm font-bold text-white">Video Failed to Load / Play</div>
+                  <p className="text-xs text-slate-400 max-w-md">
+                    The media source returned a playback or network error. This confirms the stream is currently broken.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewError(false)}
+                    className="mt-2 px-4 py-1.5 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
+                  >
+                    <i className="ri-refresh-line not-italic mr-1"></i> Retry Player
+                  </button>
+                </div>
+              ) : isDirectVideoUrl(previewMediaUrl) ? (
+                <video
+                  key={previewMediaUrl}
+                  src={previewMediaUrl}
+                  controls
+                  autoPlay
+                  playsInline
+                  referrerPolicy="no-referrer"
+                  onError={() => setPreviewError(true)}
+                  className="w-full h-full object-contain bg-black"
+                />
+              ) : (
+                <iframe
+                  key={previewMediaUrl}
+                  src={previewMediaUrl}
+                  title={previewVideo.title}
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allowFullScreen
+                  className="w-full h-full border-0 bg-black"
+                />
+              )}
+            </div>
+
+            {/* Stream Diagnostics */}
+            <div className="p-3 rounded-xl bg-slate-100 dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 space-y-1.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-rose-400 font-mono text-[11px]">
+                  Reason: {previewVideo.dead_reason || 'None recorded'}
+                </span>
+                <span className="text-slate-400 text-[11px]">
+                  Last Checked: {previewVideo.last_health_check_at ? new Date(previewVideo.last_health_check_at).toLocaleString() : 'Never'}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <code className="flex-1 text-[11px] text-slate-500 dark:text-slate-300 truncate bg-black/20 px-2 py-1 rounded">
+                  {previewMediaUrl || previewVideo.embed_url}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => {
+                    try {
+                      navigator.clipboard.writeText(previewMediaUrl || previewVideo.embed_url);
+                      setPreviewCopied(true);
+                      setTimeout(() => setPreviewCopied(false), 2000);
+                    } catch {}
+                  }}
+                  className="px-2.5 py-1 rounded-lg glass-button text-[11px] font-semibold shrink-0 cursor-pointer"
+                >
+                  {previewCopied ? 'Copied!' : 'Copy URL'}
+                </button>
+                <a
+                  href={previewMediaUrl || previewVideo.embed_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-2.5 py-1 rounded-lg glass-button text-[11px] font-semibold shrink-0"
+                >
+                  Open <i className="ri-external-link-line not-italic"></i>
+                </a>
+              </div>
+            </div>
+
+            {/* Quick Moderation Actions */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-white/10">
+              <button
+                type="button"
+                onClick={() => setPreviewVideo(null)}
+                className="px-4 py-2 rounded-full glass-button text-xs font-semibold cursor-pointer"
+              >
+                Close
+              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {(previewVideo.is_active === false || previewVideo.health_state === 'quarantined' || previewVideo.health_state === 'dead') ? (
+                  <button
+                    type="button"
+                    onClick={() => handleRestoreVideo(previewVideo.id)}
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
+                  >
+                    <i className="ri-refresh-line not-italic"></i>
+                    Restore to Active
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleQuarantineDeadVideo(previewVideo.id)}
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold cursor-pointer"
+                  >
+                    <i className="ri-eye-off-line not-italic"></i>
+                    Hide (Quarantine)
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleHardDeleteVideo(previewVideo.id)}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
+                >
+                  <i className="ri-delete-bin-line not-italic"></i>
+                  Hard Delete
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Purge All Dead Videos Preview Modal */}
-      {isPurgePreviewOpen && (
+      {isPurgePreviewOpen && (() => {
+        const purgeList =
+          purgeScope === 'quarantined'
+            ? deadVideos.filter((v) => v.health_state === 'quarantined' || v.health_state === 'dead' || v.is_active === false)
+            : getDeadTabList();
+        return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
           <div className="w-full max-w-xl max-h-[85vh] flex flex-col p-5 sm:p-6 rounded-3xl bg-white dark:bg-[#0F1320] border border-slate-200 dark:border-white/15 shadow-2xl text-slate-900 dark:text-white">
             <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-white/10">
               <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <i className="ri-error-warning-fill text-rose-500 not-italic"></i>
-                Confirm Permanent Purge ({deadVideos.length} Streams)
+                Confirm Hard Delete All ({purgeList.length} Streams)
               </h3>
               <button
                 type="button"
@@ -2046,12 +2417,12 @@ export default function Admin({ onBack }) {
 
             <div className="py-3 text-xs text-slate-600 dark:text-slate-300">
               <p>
-                The following streams have been confirmed dead or quarantined. Purging will <strong>permanently delete</strong> their records and insert their embed URLs into <code className="text-rose-400">suppressed_videos</code> so automated scrapers will never re-import them.
+                All {purgeList.length} stream(s) shown in this tab will be <strong>permanently hard-deleted</strong> and their embed URLs saved into <code className="text-rose-400">suppressed_videos</code> so automated scrapers never re-import them.
               </p>
             </div>
 
             <div className="flex-1 overflow-y-auto space-y-2 pr-1 my-2 max-h-60 border border-slate-200 dark:border-white/10 rounded-xl p-2 bg-slate-50 dark:bg-black/40">
-              {deadVideos.map((v) => (
+              {purgeList.map((v) => (
                 <div key={v.id} className="flex items-center gap-3 p-2 rounded-lg bg-white dark:bg-white/[0.04] border border-slate-200 dark:border-white/[0.06]">
                   <img
                     src={v.thumbnail_url}
@@ -2063,7 +2434,7 @@ export default function Admin({ onBack }) {
                       {v.title}
                     </div>
                     <div className="text-[10px] text-rose-400 truncate">
-                      Reason: {v.dead_reason || 'Source 404 / broken'}
+                      Reason: {v.dead_reason || 'Marked unhealthy / broken'}
                     </div>
                   </div>
                 </div>
@@ -2086,12 +2457,15 @@ export default function Admin({ onBack }) {
                 className="flex items-center gap-1.5 px-5 py-2 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shadow-md shadow-rose-600/30 disabled:opacity-50"
               >
                 <i className="ri-delete-bin-2-fill not-italic"></i>
-                {isPurging ? 'Purging & Suppressing...' : `Permanently Purge All (${deadVideos.length})`}
+                {isPurging
+                  ? `Deleting ${purgeProgress.done}/${purgeProgress.total}...`
+                  : `Hard Delete All (${purgeList.length})`}
               </button>
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

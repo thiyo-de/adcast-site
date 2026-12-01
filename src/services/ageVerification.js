@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'react';
 
+const SEARCH_CRAWLER_UA = /(googlebot|yandex|bingbot|duckduckbot|baiduspider|slurp|petalbot|applebot|semrushbot|ahrefsbot)/i;
+export function isSearchCrawler() {
+  return typeof navigator !== 'undefined' && SEARCH_CRAWLER_UA.test(navigator.userAgent || '');
+}
+
 const key = 'adcast_age_verified';
 const validity = 30 * 24 * 60 * 60 * 1000;
 let sessionExpiry = 0;

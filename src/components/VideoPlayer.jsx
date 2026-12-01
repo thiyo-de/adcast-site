@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { store, useAdSettings, parseToEmbedUrl } from '../services/store';
+import { store, useAdSettings, parseToEmbedUrl, isDirectVideoUrl, needsStreamResolution, resolveStreamUrl } from '../services/store';
 import { useAdBlock } from '../services/adBlockContext';
 import { resolveVastAd, vastSkipSeconds } from '../utils/vast';
 
@@ -34,27 +34,12 @@ export default function VideoPlayer({ video, onEnded }) {
   // Dynamically resolve Onestream movies, MyDesi, and HornyLeaks into direct streams / clean embed players
   useEffect(() => {
     let isMounted = true;
-    if (
-      rawUrl &&
-      (rawUrl.includes('onestream.today') ||
-        rawUrl.includes('play.onestream') ||
-        rawUrl.includes('mydesi.fun') ||
-        rawUrl.includes('hornyleak.tv/embed/'))
-    ) {
+    if (needsStreamResolution(rawUrl)) {
       setIsResolvingStream(true);
-      const endpoint =
-        typeof window !== 'undefined' && window.location.hostname !== 'localhost'
-          ? `/.netlify/functions/resolve-stream?url=${encodeURIComponent(rawUrl)}`
-          : `/api/resolve-stream?url=${encodeURIComponent(rawUrl)}`;
-      fetch(endpoint)
-        .then((res) => res.json())
-        .then((data) => {
-          if (isMounted && data?.ok) {
-            if (data.streamUrl) {
-              setDirectStreamUrl(data.streamUrl);
-            } else if (data.embedUrl) {
-              setDirectStreamUrl(data.embedUrl);
-            }
+      resolveStreamUrl(rawUrl)
+        .then((resolved) => {
+          if (isMounted && resolved) {
+            setDirectStreamUrl(resolved);
           }
         })
         .catch((err) => console.warn('Stream resolution fallback:', err))
@@ -82,22 +67,7 @@ export default function VideoPlayer({ video, onEnded }) {
     }
   };
 
-  const isDirectVideo = (url) => {
-    if (!url) return false;
-    return (
-      url.endsWith('.mp4') ||
-      url.endsWith('.m3u8') ||
-      url.endsWith('.webm') ||
-      url.includes('.mp4?') ||
-      url.includes('stream=1') ||
-      url.includes('fastbytes.xyz') ||
-      url.includes('vidserv.cc') ||
-      url.includes('r2.cloudflarestorage.com') ||
-      url.includes('kollybytes.xyz') ||
-      url.includes('skyvault-assets.xyz') ||
-      url.includes('fileraja.click')
-    );
-  };
+  const isDirectVideo = isDirectVideoUrl;
 
   const fireImpressionBeacons = () => {
     if (firedImpressionRef.current || !adData) return;

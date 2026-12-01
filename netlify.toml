@@ -2,6 +2,25 @@
   command = "npm run build"
   publish = "dist"
   functions = "netlify/functions"
+  edge_functions = "netlify/edge-functions"
+
+[[edge_functions]]
+  function = "bot-seo"
+  path = "/"
+
+[[edge_functions]]
+  function = "bot-seo"
+  path = "/watch/*"
+
+[[edge_functions]]
+  function = "bot-seo"
+  path = "/watch"
+
+[[redirects]]
+  from = "/sitemap.xml"
+  to = "/.netlify/functions/sitemap"
+  status = 200
+  force = true
 
 [[redirects]]
   from = "/api/*"

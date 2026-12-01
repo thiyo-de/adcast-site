@@ -61,7 +61,7 @@ export default function BookmarksDrawer({ isOpen, onClose, onSelectVideo, onRemo
                 <div
                   key={vid.id}
                   onClick={() => {
-                    onSelectVideo(vid.id);
+                    onSelectVideo(vid.id, vid);
                     onClose();
                   }}
                   className="flex items-center gap-3 p-2.5 rounded-2xl glass-card cursor-pointer group"

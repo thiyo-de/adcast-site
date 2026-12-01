@@ -1,9 +1,9 @@
 import React, { useEffect, useRef } from 'react';
 
-import { confirmAge, useAgeConfirmed } from '../services/ageVerification';
+import { confirmAge, isSearchCrawler, useAgeConfirmed } from '../services/ageVerification';
 
 export default function AgeModal() {
-  const isOpen = !useAgeConfirmed();
+  const isOpen = !useAgeConfirmed() && !isSearchCrawler();
   const enterBtnRef = useRef(null);
   const exitBtnRef = useRef(null);
   const dialogRef = useRef(null);

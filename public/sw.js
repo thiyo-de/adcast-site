@@ -36,8 +36,11 @@ self.addEventListener('fetch', (event) => {
   if (url.origin === self.location.origin &&
       /^\/(src\/|node_modules\/|@vite\/|@id\/|@fs\/|@react-refresh)/.test(url.pathname)) return;
 
-  // 1. Strict Exclusion: Never intercept video streams, APIs, or ad providers
+  // 1. Strict Exclusion: Never intercept video streams, dynamic sitemaps, APIs, or ad providers
   const isExcluded =
+    url.pathname === '/sitemap.xml' ||
+    url.pathname.startsWith('/.netlify/') ||
+    url.pathname.startsWith('/api/') ||
     url.pathname.endsWith('.mp4') ||
     url.pathname.endsWith('.m3u8') ||
     url.pathname.endsWith('.webm') ||

@@ -44,6 +44,28 @@ export default function Pagination({
   const startItem = (currentPage - 1) * pageSize + 1;
   const endItem = Math.min(currentPage * pageSize, totalItems);
 
+  const getPageHref = (targetPage) => {
+    const safePage = Math.max(1, targetPage);
+    if (typeof window === 'undefined') return safePage > 1 ? `/?page=${safePage}` : '/';
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (safePage <= 1) params.delete('page');
+      else params.set('page', String(safePage));
+      const qs = params.toString();
+      return qs ? `/?${qs}` : '/';
+    } catch {
+      return safePage > 1 ? `/?page=${safePage}` : '/';
+    }
+  };
+
+  const handleLinkClick = (e, targetPage) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    if (!isLoading && typeof onPageChange === 'function') {
+      onPageChange(targetPage);
+    }
+  };
+
   return (
     <nav
       role="navigation"
@@ -53,18 +75,27 @@ export default function Pagination({
       {/* 1. Mobile Numeric Controls (< 640px): [‹] [1] [2] [3] ... [10] [›] */}
       <div className="flex sm:hidden flex-col items-center gap-2 w-full px-2">
         <div className="flex items-center justify-center gap-1.5 w-full flex-wrap">
-          {/* Previous Page Button */}
-          <button
-            type="button"
-            onClick={() => onPageChange(currentPage - 1)}
-            disabled={currentPage <= 1 || isLoading}
-            aria-label="Previous page"
-            className="w-10 h-10 rounded-xl text-xs font-bold transition-all flex items-center justify-center border bg-slate-900/80 border-slate-700/60 text-slate-300 hover:text-white hover:bg-slate-800 disabled:opacity-30 disabled:pointer-events-none active:scale-95 shadow-sm"
-          >
-            <i className="ri-arrow-left-s-line text-lg"></i>
-          </button>
+          {/* Previous Page Link */}
+          {currentPage <= 1 || isLoading ? (
+            <span
+              aria-disabled="true"
+              aria-label="Previous page"
+              className="w-10 h-10 rounded-xl text-xs font-bold flex items-center justify-center border bg-slate-900/80 border-slate-700/60 text-slate-300 opacity-30 pointer-events-none shadow-sm"
+            >
+              <i className="ri-arrow-left-s-line text-lg"></i>
+            </span>
+          ) : (
+            <a
+              href={getPageHref(currentPage - 1)}
+              onClick={(e) => handleLinkClick(e, currentPage - 1)}
+              aria-label="Previous page"
+              className="w-10 h-10 rounded-xl text-xs font-bold transition-all flex items-center justify-center border bg-slate-900/80 border-slate-700/60 text-slate-300 hover:text-white hover:bg-slate-800 active:scale-95 shadow-sm"
+            >
+              <i className="ri-arrow-left-s-line text-lg"></i>
+            </a>
+          )}
 
-          {/* Numbered Page Buttons */}
+          {/* Numbered Page Links */}
           {mobilePages.map((p, idx) => {
             if (p === '...') {
               return (
@@ -79,11 +110,10 @@ export default function Pagination({
 
             const isCurrent = p === currentPage;
             return (
-              <button
+              <a
                 key={`m-page-${p}`}
-                type="button"
-                onClick={() => onPageChange(p)}
-                disabled={isLoading}
+                href={getPageHref(p)}
+                onClick={(e) => handleLinkClick(e, p)}
                 aria-current={isCurrent ? 'page' : undefined}
                 aria-label={`Page ${p}`}
                 className={`min-w-[40px] h-10 px-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center border ${
@@ -93,20 +123,29 @@ export default function Pagination({
                 }`}
               >
                 {p}
-              </button>
+              </a>
             );
           })}
 
-          {/* Next Page Button */}
-          <button
-            type="button"
-            onClick={() => onPageChange(currentPage + 1)}
-            disabled={currentPage >= totalPages || isLoading}
-            aria-label="Next page"
-            className="w-10 h-10 rounded-xl text-xs font-bold transition-all flex items-center justify-center border bg-slate-900/80 border-slate-700/60 text-slate-300 hover:text-white hover:bg-slate-800 disabled:opacity-30 disabled:pointer-events-none active:scale-95 shadow-sm"
-          >
-            <i className="ri-arrow-right-s-line text-lg"></i>
-          </button>
+          {/* Next Page Link */}
+          {currentPage >= totalPages || isLoading ? (
+            <span
+              aria-disabled="true"
+              aria-label="Next page"
+              className="w-10 h-10 rounded-xl text-xs font-bold flex items-center justify-center border bg-slate-900/80 border-slate-700/60 text-slate-300 opacity-30 pointer-events-none shadow-sm"
+            >
+              <i className="ri-arrow-right-s-line text-lg"></i>
+            </span>
+          ) : (
+            <a
+              href={getPageHref(currentPage + 1)}
+              onClick={(e) => handleLinkClick(e, currentPage + 1)}
+              aria-label="Next page"
+              className="w-10 h-10 rounded-xl text-xs font-bold transition-all flex items-center justify-center border bg-slate-900/80 border-slate-700/60 text-slate-300 hover:text-white hover:bg-slate-800 active:scale-95 shadow-sm"
+            >
+              <i className="ri-arrow-right-s-line text-lg"></i>
+            </a>
+          )}
         </div>
 
         {/* Mobile Page Indicator */}
@@ -118,19 +157,29 @@ export default function Pagination({
 
       {/* 2. Desktop Controls (>= 640px): [Previous] 1 … 2 [3] 4 … 18 [Next] */}
       <div className="hidden sm:flex items-center justify-center gap-1.5 flex-wrap">
-        {/* Previous Page Button */}
-        <button
-          type="button"
-          onClick={() => onPageChange(currentPage - 1)}
-          disabled={currentPage <= 1 || isLoading}
-          aria-label="Previous page"
-          className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1 border bg-slate-900/60 dark:bg-slate-900/80 border-slate-700/60 dark:border-slate-800 text-slate-300 dark:text-slate-200 hover:text-white hover:bg-slate-800 hover:border-slate-600 disabled:opacity-30 disabled:pointer-events-none active:scale-95 shadow-sm"
-        >
-          <i className="ri-arrow-left-s-line text-base"></i>
-          <span>Previous</span>
-        </button>
+        {/* Previous Page Link */}
+        {currentPage <= 1 || isLoading ? (
+          <span
+            aria-disabled="true"
+            aria-label="Previous page"
+            className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1 border bg-slate-900/60 dark:bg-slate-900/80 border-slate-700/60 dark:border-slate-800 text-slate-300 dark:text-slate-200 opacity-30 pointer-events-none shadow-sm"
+          >
+            <i className="ri-arrow-left-s-line text-base"></i>
+            <span>Previous</span>
+          </span>
+        ) : (
+          <a
+            href={getPageHref(currentPage - 1)}
+            onClick={(e) => handleLinkClick(e, currentPage - 1)}
+            aria-label="Previous page"
+            className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1 border bg-slate-900/60 dark:bg-slate-900/80 border-slate-700/60 dark:border-slate-800 text-slate-300 dark:text-slate-200 hover:text-white hover:bg-slate-800 hover:border-slate-600 active:scale-95 shadow-sm"
+          >
+            <i className="ri-arrow-left-s-line text-base"></i>
+            <span>Previous</span>
+          </a>
+        )}
 
-        {/* Nearby Numbered Page Buttons with quiet active state */}
+        {/* Nearby Numbered Page Links with quiet active state */}
         {desktopPages.map((p, idx) => {
           if (p === '...') {
             return (
@@ -145,11 +194,10 @@ export default function Pagination({
 
           const isCurrent = p === currentPage;
           return (
-            <button
+            <a
               key={`page-${p}`}
-              type="button"
-              onClick={() => onPageChange(p)}
-              disabled={isLoading}
+              href={getPageHref(p)}
+              onClick={(e) => handleLinkClick(e, p)}
               aria-current={isCurrent ? 'page' : undefined}
               aria-label={`Page ${p}`}
               className={`min-h-[44px] min-w-[44px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all flex items-center justify-center border ${
@@ -159,21 +207,31 @@ export default function Pagination({
               }`}
             >
               {p}
-            </button>
+            </a>
           );
         })}
 
-        {/* Next Page Button */}
-        <button
-          type="button"
-          onClick={() => onPageChange(currentPage + 1)}
-          disabled={currentPage >= totalPages || isLoading}
-          aria-label="Next page"
-          className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1 border bg-slate-900/60 dark:bg-slate-900/80 border-slate-700/60 dark:border-slate-800 text-slate-300 dark:text-slate-200 hover:text-white hover:bg-slate-800 hover:border-slate-600 disabled:opacity-30 disabled:pointer-events-none active:scale-95 shadow-sm"
-        >
-          <span>Next</span>
-          <i className="ri-arrow-right-s-line text-base"></i>
-        </button>
+        {/* Next Page Link */}
+        {currentPage >= totalPages || isLoading ? (
+          <span
+            aria-disabled="true"
+            aria-label="Next page"
+            className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1 border bg-slate-900/60 dark:bg-slate-900/80 border-slate-700/60 dark:border-slate-800 text-slate-300 dark:text-slate-200 opacity-30 pointer-events-none shadow-sm"
+          >
+            <span>Next</span>
+            <i className="ri-arrow-right-s-line text-base"></i>
+          </span>
+        ) : (
+          <a
+            href={getPageHref(currentPage + 1)}
+            onClick={(e) => handleLinkClick(e, currentPage + 1)}
+            aria-label="Next page"
+            className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1 border bg-slate-900/60 dark:bg-slate-900/80 border-slate-700/60 dark:border-slate-800 text-slate-300 dark:text-slate-200 hover:text-white hover:bg-slate-800 hover:border-slate-600 active:scale-95 shadow-sm"
+          >
+            <span>Next</span>
+            <i className="ri-arrow-right-s-line text-base"></i>
+          </a>
+        )}
       </div>
 
       {/* Desktop Range Metric: e.g. 41–60 of 346 */}

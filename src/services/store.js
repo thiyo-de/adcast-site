@@ -126,6 +126,51 @@ export function parseToEmbedUrl(url) {
   return trimmed;
 }
 
+const DIRECT_VIDEO_HOSTS = [
+  'fastbytes.xyz',
+  'vidserv.cc',
+  'r2.cloudflarestorage.com',
+  'kollybytes.xyz',
+  'skyvault-assets.xyz',
+  'fileraja.click'
+];
+
+export function isDirectVideoUrl(url) {
+  if (!url || typeof url !== 'string') return false;
+  return (
+    url.endsWith('.mp4') ||
+    url.endsWith('.m3u8') ||
+    url.endsWith('.webm') ||
+    url.includes('.mp4?') ||
+    url.includes('stream=1') ||
+    DIRECT_VIDEO_HOSTS.some((host) => url.includes(host))
+  );
+}
+
+export function needsStreamResolution(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  return (
+    rawUrl.includes('onestream.today') ||
+    rawUrl.includes('play.onestream') ||
+    rawUrl.includes('mydesi.fun') ||
+    rawUrl.includes('hornyleak.tv/embed/')
+  );
+}
+
+export async function resolveStreamUrl(rawUrl) {
+  if (!needsStreamResolution(rawUrl)) return '';
+  const endpoint =
+    typeof window !== 'undefined' && window.location.hostname !== 'localhost'
+      ? `/.netlify/functions/resolve-stream?url=${encodeURIComponent(rawUrl)}`
+      : `/api/resolve-stream?url=${encodeURIComponent(rawUrl)}`;
+  const res = await fetch(endpoint);
+  const data = await res.json();
+  if (data?.ok) {
+    return data.streamUrl || data.embedUrl || '';
+  }
+  return '';
+}
+
 // Neutral local SVG thumbnail placeholder (zero external network dependency - UX04)
 export const FALLBACK_THUMB = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 640 360' fill='%230b0e14'%3E%3Crect width='640' height='360' fill='%230b0e14'/%3E%3Ccircle cx='320' cy='180' r='36' fill='%231e293b'/%3E%3Cpath d='M312 165l24 15-24 15z' fill='%23e11d48'/%3E%3C/svg%3E";
 
@@ -226,7 +271,6 @@ const SEED_VIDEOS = [
     views: 1250,
     likes: 84,
     is_featured: true,
-    is_pinned: true,
     created_at: '2026-11-23T03:51:08.694Z'
   },
   {
@@ -244,7 +288,6 @@ const SEED_VIDEOS = [
     views: 1420,
     likes: 98,
     is_featured: true,
-    is_pinned: true,
     created_at: '2026-11-23T07:33:00.000Z'
   },
   {
@@ -262,7 +305,6 @@ const SEED_VIDEOS = [
     views: 1180,
     likes: 82,
     is_featured: false,
-    is_pinned: true,
     created_at: '2026-11-23T07:33:01.000Z'
   },
   {
@@ -280,7 +322,6 @@ const SEED_VIDEOS = [
     views: 1350,
     likes: 91,
     is_featured: true,
-    is_pinned: true,
     created_at: '2026-11-23T07:33:02.000Z'
   },
   {
@@ -578,7 +619,12 @@ export const store = {
     const pool = (Array.isArray(sourceList) && sourceList.length > 0)
       ? sourceList
       : this.getVideos();
-    const all = pool.filter(v => v && v.id !== currentVideo.id);
+    const isMoviesContext = currentVideo.category === 'Movies';
+    const all = pool.filter(v =>
+      v &&
+      v.id !== currentVideo.id &&
+      (isMoviesContext || v.category !== 'Movies')
+    );
     if (all.length === 0) return [];
 
     // 1. Same Category Tab (strictly filtered to category, falling back to popular if sparse)

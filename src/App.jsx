@@ -16,15 +16,17 @@ import { api } from './services/supabase';
 import { AdBlockProvider } from './services/adBlockContext';
 import { ClickAdProvider } from './services/clickAdContext';
 import AdBlockNotice from './components/AdBlockNotice';
-import { computeCategoryCounts } from './constants/categories';
+import { computeCategoryCounts, getAvailableCategories } from './constants/categories';
+import { buildWatchPath, extractVideoIdFromParam, resetDefaultSEO } from './utils/seo';
 
 function parseRoute(
   pathname = (typeof window !== 'undefined' ? window.location.pathname : '/'),
   search = (typeof window !== 'undefined' ? window.location.search : '')
 ) {
-  // 1. Direct path /watch/:id
+  // 1. Direct path /watch/:slugOrId
   if (pathname.startsWith('/watch/')) {
-    const id = pathname.replace('/watch/', '').split('/')[0].trim();
+    const rawSegment = pathname.replace('/watch/', '').split('/')[0].trim();
+    const id = extractVideoIdFromParam(rawSegment);
     if (id) return { view: 'watch', videoId: id };
   }
   // 2. Query param /watch?id=... or /?video=... or /?v=...
@@ -32,8 +34,9 @@ function parseRoute(
     try {
       const params = new URLSearchParams(search);
       const qId = params.get('id') || params.get('v') || params.get('video');
-      if (qId && (pathname === '/watch' || pathname === '/' || pathname.startsWith('/watch'))) {
-        return { view: 'watch', videoId: qId.trim() };
+      const id = extractVideoIdFromParam(qId);
+      if (id && (pathname === '/watch' || pathname === '/' || pathname.startsWith('/watch'))) {
+        return { view: 'watch', videoId: id };
       }
     } catch {}
   }
@@ -107,7 +110,7 @@ export default function App() {
   const lastHomeScrollY = useRef(0);
   const contentRef = useRef(null);
 
-  const navigate = (view, videoId = null, replace = false) => {
+  const navigate = (view, videoId = null, replace = false, videoObj = null) => {
     // Preserve scroll offset when leaving home (UX07)
     if (currentView === 'home' && view !== 'home') {
       lastHomeScrollY.current = window.scrollY;
@@ -115,7 +118,8 @@ export default function App() {
 
     let path = '/';
     if (view === 'watch' && videoId) {
-      path = `/watch/${encodeURIComponent(videoId)}`;
+      const matchedVideo = videoObj || videos.find((v) => v.id === videoId) || store.getVideoById(videoId);
+      path = matchedVideo ? buildWatchPath(matchedVideo) : `/watch/${encodeURIComponent(videoId)}`;
     } else if (view === 'admin') {
       path = '/admin';
     } else if (view === 'dmca') {
@@ -285,6 +289,7 @@ export default function App() {
     if (currentUrl !== targetUrl) {
       window.history.replaceState({ ...window.history.state, page, selectedCategory, sortBy, searchQuery: debouncedSearch }, '', targetUrl);
     }
+    resetDefaultSEO();
   }, [page, selectedCategory, sortBy, debouncedSearch, currentView]);
 
   useEffect(() => {
@@ -310,8 +315,8 @@ export default function App() {
     };
   }, []);
 
-  const handleSelectVideo = (id) => {
-    navigate('watch', id);
+  const handleSelectVideo = (id, videoObj = null) => {
+    navigate('watch', id, false, videoObj);
   };
 
   const handleBookmarkToggle = (id) => {
@@ -440,43 +445,94 @@ export default function App() {
         className="w-full glass-panel border-t pt-8 pb-28 sm:pb-20 text-xs text-slate-500 dark:text-slate-400"
         style={{ paddingBottom: 'calc(6rem + env(safe-area-inset-bottom, 0px))' }}
       >
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div>
-            <span className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
-              Horny<span className="text-rose-500">Leaks</span>
-            </span>
-            <p className="text-[11px] text-slate-400 mt-1">
-              Curated public video media index. No files hosted on local servers.
-            </p>
-          </div>
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-5">
+          {/* Dynamic Crawlable Categories & SEO Summary */}
+          {currentView !== 'admin' && (
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 border-b border-slate-200/60 dark:border-white/[0.06]">
+              <p className="text-[11px] text-slate-400 max-w-xl leading-relaxed">
+                Stream HD trending clips, viral creator leaks, amateur collections, hardcore scenes, and featured cinema online free across mobile and desktop.
+              </p>
+              <nav aria-label="Footer Categories" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px] font-semibold">
+                {getAvailableCategories(categoryCounts)
+                  .filter((cat) => cat.id !== 'All' && (categoryCounts[cat.id] || 0) > 0)
+                  .map((cat) => {
+                    const href = `/?category=${encodeURIComponent(cat.id)}`;
+                    return (
+                      <a
+                        key={`footer-cat-${cat.id}`}
+                        href={href}
+                        onClick={(e) => {
+                          if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+                          e.preventDefault();
+                          setSelectedCategory(cat.id);
+                          if (currentView !== 'home') navigate('home');
+                        }}
+                        className="hover:text-rose-500 transition-colors"
+                      >
+                        {cat.label}
+                      </a>
+                    );
+                  })}
+                <a href="/sitemap.xml" className="hover:text-rose-500 transition-colors">
+                  Sitemap
+                </a>
+              </nav>
+            </div>
+          )}
 
-          {/* Legal Links */}
-          <div className="flex flex-wrap items-center gap-4 text-xs font-semibold">
-            <button
-              onClick={() => navigate('dmca')}
-              className="hover:text-rose-500 transition-colors flex items-center gap-1"
-            >
-              <i className="ri-shield-check-fill not-italic text-rose-500 text-sm"></i>
-              DMCA Removal
-            </button>
-            <span>•</span>
-            <button
-              onClick={() => navigate('terms')}
-              className="hover:text-slate-900 dark:hover:text-white transition-colors"
-            >
-              Terms of Service
-            </button>
-            <span>•</span>
-            <button
-              onClick={() => navigate('privacy')}
-              className="hover:text-slate-900 dark:hover:text-white transition-colors"
-            >
-              Privacy Policy
-            </button>
-          </div>
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div>
+              <span className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
+                Horny<span className="text-rose-500">Leaks</span>
+              </span>
+              <p className="text-[11px] text-slate-400 mt-1">
+                Curated public video media index. No files hosted on local servers.
+              </p>
+            </div>
 
-          <div className="text-[11px] text-slate-400">
-            © 2026 HornyLeaks Media. 18+ Strictly Enforced.
+            {/* Crawlable Legal Links */}
+            <div className="flex flex-wrap items-center gap-4 text-xs font-semibold">
+              <a
+                href="/dmca"
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+                  e.preventDefault();
+                  navigate('dmca');
+                }}
+                className="hover:text-rose-500 transition-colors flex items-center gap-1"
+              >
+                <i className="ri-shield-check-fill not-italic text-rose-500 text-sm"></i>
+                DMCA Removal
+              </a>
+              <span>•</span>
+              <a
+                href="/terms"
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+                  e.preventDefault();
+                  navigate('terms');
+                }}
+                className="hover:text-slate-900 dark:hover:text-white transition-colors"
+              >
+                Terms of Service
+              </a>
+              <span>•</span>
+              <a
+                href="/privacy"
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+                  e.preventDefault();
+                  navigate('privacy');
+                }}
+                className="hover:text-slate-900 dark:hover:text-white transition-colors"
+              >
+                Privacy Policy
+              </a>
+            </div>
+
+            <div className="text-[11px] text-slate-400">
+              © 2026 HornyLeaks Media. 18+ Strictly Enforced.
+            </div>
           </div>
         </div>
       </footer>

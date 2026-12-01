@@ -93,7 +93,9 @@ export async function assertSafeDestination(rawUrl) {
     }
   } catch (dnsErr) {
     if (dnsErr.message.includes('Blocked destination')) throw dnsErr;
-    throw new Error(`DNS lookup error for ${hostname}: ${dnsErr.message}`);
+    const wrapped = new Error(`DNS lookup error for ${hostname}: ${dnsErr.message}`);
+    wrapped.code = dnsErr.code;
+    throw wrapped;
   }
 
   return true;
@@ -184,12 +186,12 @@ export async function safeFetch(targetUrl, options = {}) {
       data: response.data
     };
   } catch (err) {
-    if (err.message.includes('Blocked destination')) {
+    if (err.message.includes('Blocked destination') || err.code === 'ENOTFOUND') {
       throw err;
     }
     if (err.code === 'ECONNABORTED' || err.message.includes('timeout')) {
       return { ok: false, status: 408, isTimeout: true, error: 'Connection or read timeout' };
     }
-    return { ok: false, status: 0, error: err.message };
+    return { ok: false, status: 0, errorCode: err.code || null, error: err.message };
   }
 }

@@ -5,7 +5,7 @@ import AdSlot from '../components/AdSlot';
 import { showRecommendationAdAfter } from '../services/adRendering';
 import { store, FALLBACK_THUMB } from '../services/store';
 import { api } from '../services/supabase';
-import { updateVideoSEO, resetDefaultSEO, set404SEO } from '../utils/seo';
+import { updateVideoSEO, resetDefaultSEO, set404SEO, buildWatchPath } from '../utils/seo';
 
 export default function Watch({
   videoId,
@@ -75,6 +75,12 @@ export default function Watch({
           setIsLiked(store.isLiked(found.id));
           store.incrementViews(found.id);
           updateVideoSEO(found);
+          if (typeof window !== 'undefined' && window.location.pathname.startsWith('/watch')) {
+            const slugPath = buildWatchPath(found);
+            if (window.location.pathname !== slugPath) {
+              window.history.replaceState({ ...window.history.state, view: 'watch', videoId: found.id }, '', slugPath);
+            }
+          }
         } else {
           setVideo(null);
           setNotFound(true);
@@ -133,7 +139,7 @@ export default function Watch({
 
   const handleShare = () => {
     try {
-      const shareUrl = video?.id ? `${window.location.origin}/watch/${video.id}` : window.location.href;
+      const shareUrl = video?.id ? `${window.location.origin}${buildWatchPath(video)}` : window.location.href;
       navigator.clipboard.writeText(shareUrl);
       setCopied(true);
       setTimeout(() => setCopied(false), 2500);
@@ -648,8 +654,8 @@ export default function Watch({
                     type="button"
                     onClick={async () => {
                       try {
-                        if (api.quarantineVideo) {
-                          await api.quarantineVideo(video.id, 'user_report_broken_playback');
+                        if (api.reportBrokenStream) {
+                          await api.reportBrokenStream(video, 'user_report_broken_playback');
                         }
                       } catch (e) {}
                       setReportSubmitted(true);

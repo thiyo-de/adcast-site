@@ -125,6 +125,7 @@ export const api = {
       const to = from + pageSize - 1;
       const q = (search || '').trim();
       const isDefaultAllFeed = (!category || category === 'All') && !q && (!sort || sort === 'newest');
+      const hideMoviesOnHomeFeed = (!category || category === 'All') && !q;
       const targetTable = isDefaultAllFeed ? 'view_interleaved_videos' : 'videos';
 
       let query = supabase
@@ -136,6 +137,8 @@ export const api = {
 
       if (category && category !== 'All') {
         query = query.eq('category', category);
+      } else if (hideMoviesOnHomeFeed) {
+        query = query.neq('category', 'Movies');
       }
 
       if (q) {
@@ -144,11 +147,9 @@ export const api = {
 
       if (isDefaultAllFeed) {
         query = query
-          .order('is_pinned', { ascending: false, nullsFirst: false })
           .order('round_num', { ascending: true })
           .order('created_at', { ascending: false });
       } else {
-        query = query.order('is_pinned', { ascending: false, nullsFirst: false });
         switch (sort) {
           case 'views':
           case 'trending':
@@ -174,8 +175,8 @@ export const api = {
               .select('*', { count: 'exact' })
               .or('is_active.eq.true,is_active.is.null')
               .or('publication_state.eq.published,publication_state.is.null')
+              .neq('category', 'Movies')
               .range(from, to)
-              .order('is_pinned', { ascending: false, nullsFirst: false })
               .order('created_at', { ascending: false });
             if (!fallbackRes.error && fallbackRes.data) {
               const total = typeof fallbackRes.count === 'number' ? fallbackRes.count : fallbackRes.data.length;
@@ -209,10 +210,12 @@ export const api = {
 
   getLocalVideosPage({ page = 1, pageSize = 20, category = 'All', search = '', sort = 'newest' } = {}) {
     let pool = store.getVideos() || [];
+    const q = (search || '').trim().toLowerCase();
     if (category && category !== 'All') {
       pool = pool.filter((v) => v.category === category);
+    } else if (!q) {
+      pool = pool.filter((v) => v.category !== 'Movies');
     }
-    const q = (search || '').trim().toLowerCase();
     if (q) {
       pool = pool.filter(
         (v) =>
@@ -223,10 +226,8 @@ export const api = {
 
     const isDefaultAllFeed = (!category || category === 'All') && !q && (!sort || sort === 'newest');
     if (isDefaultAllFeed && pool.length > 0) {
-      const pinned = pool.filter((v) => Boolean(v.is_pinned));
-      const nonPinned = pool.filter((v) => !v.is_pinned);
       const catGroups = {};
-      nonPinned.forEach((v) => {
+      pool.forEach((v) => {
         const c = v.category || 'General';
         if (!catGroups[c]) catGroups[c] = [];
         catGroups[c].push(v);
@@ -244,7 +245,7 @@ export const api = {
           }
         }
       }
-      pool = [...pinned, ...interleaved];
+      pool = interleaved;
     } else {
       switch (sort) {
         case 'views':
@@ -258,9 +259,6 @@ export const api = {
         default:
           pool.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
           break;
-      }
-      if (!q) {
-        pool.sort((a, b) => (b.is_pinned ? 1 : 0) - (a.is_pinned ? 1 : 0));
       }
     }
 
@@ -277,11 +275,16 @@ export const api = {
   },
 
   async getRelatedVideos(category, excludeId = null, limit = 12) {
+    const isMoviesContext = category === 'Movies';
     const supabase = getSupabaseClient();
     if (!supabase) {
       const pool = store.getVideos() || [];
       return pool
-        .filter((v) => (!excludeId || v.id !== excludeId) && (!category || category === 'All' || v.category === category))
+        .filter((v) =>
+          (!excludeId || v.id !== excludeId) &&
+          (isMoviesContext ? v.category === 'Movies' : v.category !== 'Movies') &&
+          (!category || category === 'All' || v.category === category)
+        )
         .slice(0, limit);
     }
     try {
@@ -294,6 +297,8 @@ export const api = {
 
       if (category && category !== 'All') {
         query = query.eq('category', category);
+      } else {
+        query = query.neq('category', 'Movies');
       }
       if (excludeId) {
         query = query.neq('id', excludeId);
@@ -311,18 +316,23 @@ export const api = {
             .or('publication_state.eq.published,publication_state.is.null')
             .order('views', { ascending: false })
             .limit(limit);
+          if (!isMoviesContext) fallbackQuery = fallbackQuery.neq('category', 'Movies');
           if (excludeId) fallbackQuery = fallbackQuery.neq('id', excludeId);
           const { data: generalData } = await fallbackQuery;
           if (generalData && generalData.length > 0) return generalData;
         }
 
         const pool = store.getVideos() || [];
-        return pool.filter((v) => !excludeId || v.id !== excludeId).slice(0, limit);
+        return pool
+          .filter((v) => (!excludeId || v.id !== excludeId) && (isMoviesContext || v.category !== 'Movies'))
+          .slice(0, limit);
       }
       return data;
     } catch {
       const pool = store.getVideos() || [];
-      return pool.filter((v) => !excludeId || v.id !== excludeId).slice(0, limit);
+      return pool
+        .filter((v) => (!excludeId || v.id !== excludeId) && (isMoviesContext || v.category !== 'Movies'))
+        .slice(0, limit);
     }
   },
 
@@ -419,8 +429,8 @@ export const api = {
       const { data, error } = await supabase
         .from('videos')
         .select('*')
-        .in('health_state', ['dead', 'quarantined'])
-        .neq('publication_state', 'rejected')
+        .in('health_state', ['dead', 'quarantined', 'suspect', 'unknown'])
+        .or('publication_state.neq.rejected,publication_state.is.null')
         .order('created_at', { ascending: false });
       if (error) {
         console.error('Error fetching dead videos:', error);
@@ -433,17 +443,53 @@ export const api = {
     }
   },
 
-  async quarantineVideo(id, reason = 'user_reported_broken') {
+  async quarantineVideo(id, reason = 'admin_manual_quarantine') {
     const supabase = getSupabaseClient();
-    if (supabase) {
-      try {
-        await supabase
-          .from('videos')
-          .update({ is_active: false, health_state: 'quarantined', dead_reason: reason })
-          .eq('id', id);
-      } catch (err) {
-        console.error('Error quarantining video:', err);
+    if (!supabase) return { ok: false, error: 'Supabase not configured' };
+    try {
+      const { error } = await supabase
+        .from('videos')
+        .update({
+          is_active: false,
+          health_state: 'quarantined',
+          dead_reason: reason,
+          last_health_check_at: new Date().toISOString()
+        })
+        .eq('id', id);
+      if (error) {
+        console.error('Error quarantining video:', error);
+        return { ok: false, error: error.message };
       }
+      return { ok: true };
+    } catch (err) {
+      console.error('Error quarantining video:', err);
+      return { ok: false, error: err.message };
+    }
+  },
+
+  async reportBrokenStream(video, reason = 'user_report_broken_playback') {
+    if (!video?.id) return { ok: false };
+    const session = await auth.getSession();
+    const email = session?.user?.email;
+    const isAdmin = email === 'admin@hornyleaks.site' || session?.user?.app_metadata?.role === 'admin';
+
+    if (isAdmin) {
+      return await this.quarantineVideo(video.id, reason);
+    }
+
+    const supabase = getSupabaseClient();
+    if (!supabase) return { ok: false };
+    try {
+      const { error } = await supabase.from('takedown_requests').insert([{
+        video_url: video.embed_url || `${typeof window !== 'undefined' ? window.location.origin : ''}/watch/${video.id}`,
+        claimant_name: 'Viewer Broken Stream Report',
+        claimant_email: 'viewer-report@hornyleaks.site',
+        notes: `[${reason}] ${video.title || 'Untitled'} (ID: ${video.id})`,
+        status: 'pending'
+      }]);
+      return { ok: !error, error: error?.message };
+    } catch (err) {
+      return { ok: false, error: err.message };
     }
   },
 
@@ -453,7 +499,12 @@ export const api = {
       try {
         await supabase
           .from('videos')
-          .update({ is_active: true, health_state: 'healthy', dead_reason: null })
+          .update({
+            is_active: true,
+            health_state: 'healthy',
+            dead_reason: null,
+            first_failed_at: null
+          })
           .eq('id', id);
       } catch (err) {
         console.error('Error restoring video:', err);

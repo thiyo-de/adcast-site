@@ -86,7 +86,7 @@ export default function Home({
             {history.map((item) => (
               <div
                 key={item.id}
-                onClick={() => onSelectVideo(item.id)}
+                onClick={() => onSelectVideo(item.id, item)}
                 className="group relative shrink-0 w-44 sm:w-52 rounded-2xl glass-card overflow-hidden cursor-pointer transition-all duration-300 hover:-translate-y-1 hover:shadow-xl"
               >
                 <div className="relative aspect-video w-full overflow-hidden bg-black/80">
