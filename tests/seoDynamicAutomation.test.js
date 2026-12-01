@@ -91,6 +91,7 @@ test('buildSitemapXml builds escaped Video XML sitemap excluding quarantined/ina
   assert.ok(xml.includes('xmlns:video="http://www.google.com/schemas/sitemap-video/1.1"'));
   assert.ok(xml.includes('<loc>https://hornyleaks.site/watch/action-drama-hd--vid-1</loc>'));
   assert.ok(xml.includes('<loc>https://hornyleaks.site/?category=Movies</loc>'));
+  assert.ok(!xml.includes('?category=Hardcore'), 'Sitemap must exclude categories whose only videos are quarantined/inactive');
   assert.ok(xml.includes('<video:title>Action &amp; Drama &lt;HD&gt;</video:title>'));
   assert.ok(xml.includes('<video:player_loc>https://www.hornyleak.tv/embed/33794/?a=1&amp;b=2</video:player_loc>'));
   assert.ok(!xml.includes('<video:player_loc>https://hornyleaks.site/watch/'), 'player_loc must never equal HTML watch landing page');
@@ -142,7 +143,8 @@ test('bot-seo Edge pre-renderer detects social/search bots and renders full Open
   assert.ok(catalogHtml.includes('https://hornyleaks.site/?category=Movies&amp;page=2'));
   assert.ok(catalogHtml.includes('/watch/sample-scene-hd--vid-123'));
   assert.ok(catalogHtml.includes('"@type":"WebSite"'));
-  assert.ok(catalogHtml.includes('category=Indian%20Leaks'));
+  assert.ok(catalogHtml.includes('>All Videos</a>'));
+  assert.ok(catalogHtml.includes('category=Movies'));
 
   const homeBotHtml = renderCatalogBotHtml({ videos: [], category: 'All', page: 1 });
   assert.ok(homeBotHtml.includes('Free Indian, OnlyFans, Fuck Leaks &amp; Movies | HornyLeaks'));

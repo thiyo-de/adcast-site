@@ -167,14 +167,15 @@ export async function upsertSourceSchedule(db, scheduleId, payload = {}, runStat
 export async function getDueSources(filterSourceId = null, dbOverride = null) {
   const db = dbOverride || getDbClient();
   const nowIso = new Date().toISOString();
+  const normalizedFilter = filterSourceId === 'due' ? null : filterSourceId;
 
   try {
     // 1. Direct single source targeting (e.g. Admin "Fetch Now")
-    if (filterSourceId && filterSourceId !== 'all') {
+    if (normalizedFilter && normalizedFilter !== 'all') {
       const { data: directSource } = await db
         .from('crawler_sources')
         .select('*')
-        .eq('id', filterSourceId)
+        .eq('id', normalizedFilter)
         .maybeSingle();
 
       if (directSource) {
@@ -199,7 +200,7 @@ export async function getDueSources(filterSourceId = null, dbOverride = null) {
       .from('source_schedules')
       .select('*, crawler_sources(*)');
 
-    if (filterSourceId !== 'all') {
+    if (normalizedFilter !== 'all') {
       query = query.or(`next_run_at.lte.${nowIso},next_run_at.is.null`);
     }
 
@@ -218,7 +219,7 @@ export async function getDueSources(filterSourceId = null, dbOverride = null) {
         cron_expression: s.cron_expression || '0 */6 * * *'
       }));
 
-    // 3. Self-Healing Discovery: Find enabled sources that have no source_schedules row (or all when filterSourceId === 'all')
+    // 3. Self-Healing Discovery: Find enabled sources that have no source_schedules row (or all when normalizedFilter === 'all')
     const { data: allEnabledSources } = await db
       .from('crawler_sources')
       .select('*')
@@ -226,7 +227,7 @@ export async function getDueSources(filterSourceId = null, dbOverride = null) {
 
     if (allEnabledSources && allEnabledSources.length > 0) {
       let existingScheduledIds;
-      if (filterSourceId === 'all') {
+      if (normalizedFilter === 'all') {
         existingScheduledIds = new Set(scheduledSources.map(s => s.id));
       } else {
         const { data: allScheduleRows } = await db

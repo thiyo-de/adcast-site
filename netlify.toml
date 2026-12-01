@@ -16,6 +16,18 @@
   function = "bot-seo"
   path = "/watch"
 
+[[edge_functions]]
+  function = "bot-seo"
+  path = "/dmca"
+
+[[edge_functions]]
+  function = "bot-seo"
+  path = "/terms"
+
+[[edge_functions]]
+  function = "bot-seo"
+  path = "/privacy"
+
 [[redirects]]
   from = "/sitemap.xml"
   to = "/.netlify/functions/sitemap"

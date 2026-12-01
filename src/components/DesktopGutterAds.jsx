@@ -1,6 +1,7 @@
 import React, { useLayoutEffect, useState } from 'react';
 import { useAdSettings } from '../services/store';
 import { useWideAdViewport } from '../services/adViewport';
+import { useAgeConfirmed } from '../services/ageVerification';
 import AdSlot from './AdSlot';
 
 const towerWidth = 160;
@@ -8,13 +9,14 @@ const clearance = 16;
 
 export default function DesktopGutterAds({ currentView, contentRef }) {
   const settings = useAdSettings();
+  const ageConfirmed = useAgeConfirmed();
   const wide = useWideAdViewport();
   const publicView = currentView === 'home' || currentView === 'watch';
   const [room, setRoom] = useState(null);
 
   useLayoutEffect(() => {
     const content = contentRef?.current;
-    if (!wide || !publicView || !content) {
+    if (!ageConfirmed || !wide || !publicView || !content) {
       setRoom(null);
       return;
     }
@@ -34,9 +36,9 @@ export default function DesktopGutterAds({ currentView, contentRef }) {
       observer.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, [contentRef, publicView, wide]);
+  }, [ageConfirmed, contentRef, publicView, wide]);
 
-  if (!wide || !publicView || !room) return null;
+  if (!ageConfirmed || !wide || !publicView || !room) return null;
   return ['left', 'right'].map(side => {
     const slotId = 'slot_desktop_skyscraper_' + side;
     if (!settings[slotId]?.isActive) return null;

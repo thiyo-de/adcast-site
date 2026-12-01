@@ -1,7 +1,21 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { store } from '../services/store';
+import { api } from '../services/supabase';
 
-export default function BookmarksDrawer({ isOpen, onClose, onSelectVideo, onRemoveBookmark, onClearAllBookmarks }) {
+export default function BookmarksDrawer({
+  isOpen,
+  onClose,
+  onSelectVideo,
+  onRemoveBookmark,
+  onClearAllBookmarks,
+  allVideos = [],
+  bookmarkIds = null
+}) {
+  const [hydratedVideos, setHydratedVideos] = useState([]);
+  const [isHydrating, setIsHydrating] = useState(false);
+
+  const bookmarkedIds = Array.isArray(bookmarkIds) ? bookmarkIds : store.getBookmarks();
+
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e) => {
@@ -13,14 +27,52 @@ export default function BookmarksDrawer({ isOpen, onClose, onSelectVideo, onRemo
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    const knownMap = new Map([
+      ...store.getVideos().map((v) => [String(v.id), v]),
+      ...(allVideos || []).map((v) => [String(v.id), v])
+    ]);
+    const immediate = bookmarkedIds.map((id) => knownMap.get(String(id))).filter(Boolean);
+    setHydratedVideos(immediate);
+
+    const missingIds = bookmarkedIds.filter((id) => !knownMap.has(String(id)));
+    if (missingIds.length === 0) {
+      setIsHydrating(false);
+      return;
+    }
+
+    setIsHydrating(true);
+    api
+      .getVideosByIds(bookmarkedIds)
+      .then((resolved) => {
+        if (!active) return;
+        const mergedMap = new Map(knownMap);
+        (resolved || []).forEach((v) => mergedMap.set(String(v.id), v));
+        setHydratedVideos(bookmarkedIds.map((id) => mergedMap.get(String(id))).filter(Boolean));
+      })
+      .catch((err) => console.warn('Saved streams hydration notice:', err))
+      .finally(() => {
+        if (active) setIsHydrating(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isOpen, bookmarkedIds.join(','), allVideos]);
+
   if (!isOpen) return null;
 
-  const bookmarkedIds = store.getBookmarks();
-  const allVideos = store.getVideos();
-  const bookmarkedVideos = allVideos.filter(v => bookmarkedIds.includes(v.id));
+  const bookmarkedVideos = hydratedVideos;
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden animate-fade-in">
+    <div
+      className="fixed inset-0 z-50 overflow-hidden animate-fade-in"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Saved Streams"
+    >
       {/* Backdrop */}
       <div className="absolute inset-0 bg-black/50 dark:bg-black/70 backdrop-blur-sm transition-opacity" onClick={onClose} />
 
@@ -40,7 +92,8 @@ export default function BookmarksDrawer({ isOpen, onClose, onSelectVideo, onRemo
 
             <button
               onClick={onClose}
-              className="p-2 text-slate-400 hover:text-slate-800 dark:hover:text-white rounded-xl hover:bg-slate-100 dark:hover:bg-white/5 transition-colors"
+              aria-label="Close saved streams"
+              className="w-11 h-11 flex items-center justify-center text-slate-400 hover:text-slate-800 dark:hover:text-white rounded-xl hover:bg-slate-100 dark:hover:bg-white/5 transition-colors cursor-pointer"
             >
               <i className="ri-close-line not-italic text-lg"></i>
             </button>
@@ -48,7 +101,12 @@ export default function BookmarksDrawer({ isOpen, onClose, onSelectVideo, onRemo
 
           {/* List Content */}
           <div className="flex-1 overflow-y-auto p-4 space-y-3">
-            {bookmarkedVideos.length === 0 ? (
+            {isHydrating && bookmarkedVideos.length === 0 ? (
+              <div className="h-64 flex flex-col items-center justify-center text-center p-6 text-slate-400">
+                <div className="w-8 h-8 border-[3px] border-rose-500 border-t-transparent rounded-full animate-spin mb-3" />
+                <p className="text-xs font-semibold">Loading saved streams...</p>
+              </div>
+            ) : bookmarkedVideos.length === 0 ? (
               <div className="h-64 flex flex-col items-center justify-center text-center p-6 text-slate-400">
                 <i className="ri-bookmark-line not-italic text-4xl text-slate-300 dark:text-slate-600 mb-2"></i>
                 <p className="font-bold text-sm text-slate-700 dark:text-slate-300">No saved videos yet</p>
@@ -87,8 +145,9 @@ export default function BookmarksDrawer({ isOpen, onClose, onSelectVideo, onRemo
                       e.stopPropagation();
                       onRemoveBookmark(vid.id);
                     }}
-                    className="p-2 text-slate-400 hover:text-rose-500 transition-colors"
+                    className="w-11 h-11 flex items-center justify-center text-slate-400 hover:text-rose-500 transition-colors shrink-0 cursor-pointer"
                     title="Remove from saved"
+                    aria-label="Remove from saved"
                   >
                     <i className="ri-delete-bin-line not-italic text-sm"></i>
                   </button>
@@ -113,7 +172,7 @@ export default function BookmarksDrawer({ isOpen, onClose, onSelectVideo, onRemo
                     }
                   }
                 }}
-                className="px-2.5 py-1 rounded-lg text-rose-500 hover:text-white hover:bg-rose-600 font-bold transition-all"
+                className="min-h-[36px] px-3 py-1.5 rounded-lg text-rose-500 hover:text-white hover:bg-rose-600 font-bold transition-all cursor-pointer"
               >
                 Clear All
               </button>

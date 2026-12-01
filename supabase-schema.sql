@@ -4,7 +4,30 @@
 -- Production Domain: https://hornyleaks.site
 -- ==============================================================
 
--- 1. Create Videos Table (with full schema compatibility)
+-- 1. Create Crawler Sources Table (Created before videos.source_id FK)
+CREATE TABLE IF NOT EXISTS public.crawler_sources (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name TEXT NOT NULL,
+    url TEXT NOT NULL,
+    type TEXT DEFAULT 'json_api',
+    category TEXT DEFAULT 'Trending',
+    video_limit INTEGER DEFAULT 15,
+    is_enabled BOOLEAN DEFAULT true,
+    auto_approve BOOLEAN DEFAULT true,
+    mapping JSONB DEFAULT '{}'::jsonb,
+    selectors JSONB DEFAULT '{}'::jsonb,
+    access_state TEXT DEFAULT 'ok',
+    last_synced_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_crawler_sources_is_enabled ON public.crawler_sources (is_enabled);
+ALTER TABLE public.crawler_sources ADD COLUMN IF NOT EXISTS mapping JSONB DEFAULT '{}'::jsonb;
+ALTER TABLE public.crawler_sources ADD COLUMN IF NOT EXISTS type TEXT DEFAULT 'json_api';
+ALTER TABLE public.crawler_sources ADD COLUMN IF NOT EXISTS access_state TEXT DEFAULT 'ok';
+ALTER TABLE public.crawler_sources ADD COLUMN IF NOT EXISTS auto_approve BOOLEAN DEFAULT true;
+ALTER TABLE public.crawler_sources ADD COLUMN IF NOT EXISTS selectors JSONB DEFAULT '{}'::jsonb;
+
+-- 2. Create Videos Table (with full schema compatibility)
 CREATE TABLE IF NOT EXISTS public.videos (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     title TEXT NOT NULL,
@@ -20,7 +43,13 @@ CREATE TABLE IF NOT EXISTS public.videos (
     rating INTEGER DEFAULT 95,
     is_featured BOOLEAN DEFAULT false,
     is_active BOOLEAN DEFAULT true,
+    is_pinned BOOLEAN DEFAULT false,
     dead_reason TEXT,
+    health_state TEXT DEFAULT 'healthy',
+    first_failed_at TIMESTAMPTZ,
+    last_health_check_at TIMESTAMPTZ,
+    publication_state TEXT DEFAULT 'published',
+    source_id UUID REFERENCES public.crawler_sources(id) ON DELETE SET NULL,
     created_at TIMESTAMPTZ DEFAULT now()
 );
 
@@ -29,12 +58,18 @@ ALTER TABLE public.videos ADD COLUMN IF NOT EXISTS duration_seconds INTEGER DEFA
 ALTER TABLE public.videos ADD COLUMN IF NOT EXISTS quality TEXT DEFAULT '1080p';
 ALTER TABLE public.videos ADD COLUMN IF NOT EXISTS rating INTEGER DEFAULT 95;
 ALTER TABLE public.videos ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT true;
+ALTER TABLE public.videos ADD COLUMN IF NOT EXISTS is_pinned BOOLEAN DEFAULT false;
 ALTER TABLE public.videos ADD COLUMN IF NOT EXISTS dead_reason TEXT;
 ALTER TABLE public.videos ADD COLUMN IF NOT EXISTS health_state TEXT DEFAULT 'healthy';
 ALTER TABLE public.videos ADD COLUMN IF NOT EXISTS first_failed_at TIMESTAMPTZ;
 ALTER TABLE public.videos ADD COLUMN IF NOT EXISTS last_health_check_at TIMESTAMPTZ;
 ALTER TABLE public.videos ADD COLUMN IF NOT EXISTS publication_state TEXT DEFAULT 'published';
 ALTER TABLE public.videos ADD COLUMN IF NOT EXISTS source_id UUID REFERENCES public.crawler_sources(id) ON DELETE SET NULL;
+
+-- Health State Constraint for videos (healthy, suspect, quarantined, unknown, dead)
+ALTER TABLE public.videos DROP CONSTRAINT IF EXISTS videos_health_state_check;
+ALTER TABLE public.videos ADD CONSTRAINT videos_health_state_check
+    CHECK (health_state IN ('healthy', 'suspect', 'quarantined', 'unknown', 'dead'));
 
 -- Indexes for fast catalog browsing & health checks
 CREATE UNIQUE INDEX IF NOT EXISTS idx_videos_embed_url ON public.videos (embed_url);
@@ -45,29 +80,32 @@ CREATE INDEX IF NOT EXISTS idx_videos_publication_state ON public.videos (public
 CREATE INDEX IF NOT EXISTS idx_videos_source_id ON public.videos (source_id);
 CREATE INDEX IF NOT EXISTS idx_videos_created_at ON public.videos (created_at DESC);
 
--- 2. Create Ad Settings Table
+-- 3. Create Ad Settings Table
 CREATE TABLE IF NOT EXISTS public.ad_settings (
     slot_id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     network TEXT NOT NULL,
     dimensions TEXT DEFAULT '728x90',
     code TEXT,
+    ad_title TEXT,
     format TEXT DEFAULT 'banner',
     target_url TEXT,
     vast_url TEXT,
     frequency_hours INTEGER DEFAULT 1,
+    frequency_minutes INTEGER CHECK (frequency_minutes >= 0),
     is_active BOOLEAN DEFAULT true,
     updated_at TIMESTAMPTZ DEFAULT now()
 );
 
 -- Non-destructive column migrations for ad_settings
+ALTER TABLE public.ad_settings ADD COLUMN IF NOT EXISTS ad_title TEXT;
 ALTER TABLE public.ad_settings ADD COLUMN IF NOT EXISTS format TEXT DEFAULT 'banner';
 ALTER TABLE public.ad_settings ADD COLUMN IF NOT EXISTS target_url TEXT;
 ALTER TABLE public.ad_settings ADD COLUMN IF NOT EXISTS vast_url TEXT;
 ALTER TABLE public.ad_settings ADD COLUMN IF NOT EXISTS frequency_hours INTEGER DEFAULT 1;
 ALTER TABLE public.ad_settings ADD COLUMN IF NOT EXISTS frequency_minutes INTEGER CHECK (frequency_minutes >= 0);
 
--- 3. Create DMCA Takedown Requests Table
+-- 4. Create DMCA Takedown Requests Table
 CREATE TABLE IF NOT EXISTS public.takedown_requests (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     video_url TEXT NOT NULL,
@@ -77,32 +115,6 @@ CREATE TABLE IF NOT EXISTS public.takedown_requests (
     status TEXT DEFAULT 'pending',
     created_at TIMESTAMPTZ DEFAULT now()
 );
-
--- 4. Create Crawler Sources Table (Engine & Admin Sync)
-CREATE TABLE IF NOT EXISTS public.crawler_sources (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    name TEXT NOT NULL,
-    url TEXT NOT NULL,
-    category TEXT DEFAULT 'Trending',
-    video_limit INTEGER DEFAULT 15,
-    is_enabled BOOLEAN DEFAULT true,
-    mapping JSONB DEFAULT '{}'::jsonb,
-    source_type TEXT DEFAULT 'json_api',
-    access_state TEXT DEFAULT 'ok',
-    last_synced_at TIMESTAMPTZ,
-    created_at TIMESTAMPTZ DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS idx_crawler_sources_is_enabled ON public.crawler_sources (is_enabled);
-ALTER TABLE public.crawler_sources ADD COLUMN IF NOT EXISTS mapping JSONB DEFAULT '{}'::jsonb;
-ALTER TABLE public.crawler_sources ADD COLUMN IF NOT EXISTS source_type TEXT DEFAULT 'json_api';
-ALTER TABLE public.crawler_sources ADD COLUMN IF NOT EXISTS access_state TEXT DEFAULT 'ok';
-ALTER TABLE public.crawler_sources ADD COLUMN IF NOT EXISTS auto_approve BOOLEAN DEFAULT true;
-ALTER TABLE public.crawler_sources ADD COLUMN IF NOT EXISTS selectors JSONB DEFAULT '{}'::jsonb;
-
--- Health State Constraint for videos (healthy, suspect, quarantined, unknown)
-ALTER TABLE public.videos DROP CONSTRAINT IF EXISTS videos_health_state_check;
-ALTER TABLE public.videos ADD CONSTRAINT videos_health_state_check 
-    CHECK (health_state IN ('healthy', 'suspect', 'quarantined', 'unknown'));
 
 -- 5. Create Suppressed Videos (Tombstones for deleted / DMCA / dead videos)
 CREATE TABLE IF NOT EXISTS public.suppressed_videos (
@@ -277,16 +289,34 @@ BEGIN
   RETURN true;
 END; $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public;
 
+CREATE OR REPLACE FUNCTION public.increment_video_likes(p_video_id uuid, p_delta integer DEFAULT 1)
+RETURNS integer AS $$
+DECLARE
+  v_step integer := CASE WHEN COALESCE(p_delta, 1) < 0 THEN -1 ELSE 1 END;
+  v_likes integer;
+BEGIN
+  UPDATE public.videos
+  SET likes = GREATEST(0, COALESCE(likes, 0) + v_step)
+  WHERE id = p_video_id
+    AND (is_active = true OR is_active IS NULL)
+    AND (publication_state = 'published' OR publication_state IS NULL)
+  RETURNING likes INTO v_likes;
+
+  RETURN COALESCE(v_likes, 0);
+END; $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public;
+
 -- Explicitly Revoke Function Permissions from Public / Anon
 REVOKE EXECUTE ON FUNCTION public.hard_delete_and_suppress_video(uuid, text) FROM public, anon;
 REVOKE EXECUTE ON FUNCTION public.hard_delete_and_suppress_dead_videos(text) FROM public, anon;
 REVOKE EXECUTE ON FUNCTION public.approve_video(uuid) FROM public, anon;
 REVOKE EXECUTE ON FUNCTION public.reject_video(uuid) FROM public, anon;
+REVOKE EXECUTE ON FUNCTION public.increment_video_likes(uuid, integer) FROM public;
 
 GRANT EXECUTE ON FUNCTION public.hard_delete_and_suppress_video(uuid, text) TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.hard_delete_and_suppress_dead_videos(text) TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.approve_video(uuid) TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.reject_video(uuid) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.increment_video_likes(uuid, integer) TO anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.is_admin() TO authenticated, anon, service_role;
 
 -- Explicitly lock internal sync tables from anon access

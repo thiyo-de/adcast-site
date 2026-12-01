@@ -2,11 +2,12 @@ import React, { useState, useEffect } from 'react';
 import VideoCard from '../components/VideoCard';
 import AdSlot from '../components/AdSlot';
 import Pagination from '../components/Pagination';
+import { showRecommendationAdAfter } from '../services/adRendering';
 import { store } from '../services/store';
 import { resetDefaultSEO } from '../utils/seo';
 
 const SORT_OPTIONS = [
-  { id: 'newest', label: 'Newest Uploads', icon: 'ri-flashlight-line' },
+  { id: 'newest', label: 'Newest Drops', icon: 'ri-flashlight-line' },
   { id: 'trending', label: 'Trending', icon: 'ri-fire-line' },
   { id: 'top_rated', label: 'Top Rated', icon: 'ri-star-line' },
   { id: 'views', label: 'Most Viewed', icon: 'ri-eye-line' }
@@ -104,7 +105,7 @@ export default function Home({
                   {/* Single item remove button */}
                   <button
                     onClick={(e) => handleRemoveHistoryItem(e, item.id)}
-                    className="absolute top-1.5 right-1.5 z-10 w-6 h-6 rounded-full bg-black/70 hover:bg-rose-600 text-white flex items-center justify-center transition-all opacity-0 group-hover:opacity-100 cursor-pointer shadow-md"
+                    className="absolute top-1.5 right-1.5 z-10 w-7 h-7 rounded-full bg-black/75 hover:bg-rose-600 text-white flex items-center justify-center transition-all opacity-100 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer shadow-md before:content-[''] before:absolute before:-inset-2"
                     title="Remove from history"
                     aria-label="Remove from history"
                   >
@@ -136,18 +137,27 @@ export default function Home({
       )}
 
       {/* 3. Stream Feed Header & Sorting Bar */}
-      <div id="catalog-feed" className="relative z-30 p-3 sm:p-3.5 rounded-2xl glass-panel flex flex-wrap items-center justify-between gap-2 sm:gap-3 text-xs">
+      <div id="catalog-feed" className={`relative ${isSortOpen ? 'z-50' : 'z-10'} p-3 sm:p-3.5 rounded-2xl glass-panel flex flex-wrap items-center justify-between gap-2 sm:gap-3 text-xs`}>
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           <h1 className="text-xs sm:text-sm md:text-base font-extrabold text-slate-900 dark:text-white tracking-tight flex items-center gap-1.5 shrink-0 whitespace-nowrap">
             <i className="ri-movie-2-line not-italic text-rose-500 text-sm sm:text-base"></i>
-            <span>{selectedCategory === 'All' ? 'Curated Streams' : `${selectedCategory}`}</span>
+            <span>
+              {selectedCategory !== 'All'
+                ? selectedCategory
+                : searchQuery
+                ? `#${searchQuery}`
+                : 'Latest Videos'}
+            </span>
           </h1>
-          {selectedCategory !== 'All' && (
+          {(selectedCategory !== 'All' || searchQuery) && (
             <button
               type="button"
-              onClick={() => onSelectCategory && onSelectCategory('All')}
+              onClick={() => {
+                if (onSelectCategory) onSelectCategory('All');
+                if (onClearSearch) onClearSearch();
+              }}
               className="text-[10px] font-bold text-slate-400 hover:text-rose-500 flex items-center gap-0.5 px-1.5 py-0.5 rounded-md hover:bg-rose-500/10 transition-colors cursor-pointer"
-              title="Reset to All Streams"
+              title="Reset to Latest Videos"
             >
               <i className="ri-close-line text-xs"></i>
               <span className="hidden sm:inline">Reset</span>
@@ -172,7 +182,7 @@ export default function Home({
               aria-expanded={isSortOpen}
             >
               <i className={`${SORT_OPTIONS.find((o) => o.id === sortBy)?.icon || 'ri-flashlight-line'} not-italic text-rose-500 text-xs`}></i>
-              <span>{SORT_OPTIONS.find((o) => o.id === sortBy)?.label || 'Newest'}</span>
+              <span>{SORT_OPTIONS.find((o) => o.id === sortBy)?.label || 'Newest Drops'}</span>
               <i className={`ri-arrow-down-s-line not-italic text-slate-400 transition-transform duration-200 ${isSortOpen ? 'rotate-180 text-rose-500' : ''}`}></i>
             </button>
           </div>
@@ -322,10 +332,16 @@ export default function Home({
       ) : (
         <div className="relative grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
           {processedVideos.map((video, index) => {
-            const showNativeAd = index > 0 && index % 6 === 0;
+            const showNativeAd = showRecommendationAdAfter(index, processedVideos.length);
 
             return (
               <React.Fragment key={video.id}>
+                <VideoCard
+                  video={video}
+                  onSelect={onSelectVideo}
+                  onBookmarkToggle={onBookmarkToggle}
+                  isBookmarked={isBookmarked(video.id)}
+                />
                 {showNativeAd && (
                   <AdSlot
                     slotId="slot_native_feed"
@@ -333,13 +349,6 @@ export default function Home({
                     devBadge={false}
                   />
                 )}
-
-                <VideoCard
-                  video={video}
-                  onSelect={onSelectVideo}
-                  onBookmarkToggle={onBookmarkToggle}
-                  isBookmarked={isBookmarked(video.id)}
-                />
               </React.Fragment>
             );
           })}

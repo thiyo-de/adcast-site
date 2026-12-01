@@ -16,9 +16,9 @@ import { api } from './services/supabase';
 import { AdBlockProvider } from './services/adBlockContext';
 import { ClickAdProvider } from './services/clickAdContext';
 import AdBlockNotice from './components/AdBlockNotice';
-import { computeCategoryCounts, getAvailableCategories } from './constants/categories';
+import { computeCategoryCounts, getAvailableCategories, resolveCatalogSelection } from './constants/categories';
 import { FOOTER_SEO_SUMMARY } from './constants/seoCopy';
-import { buildWatchPath, extractVideoIdFromParam, resetDefaultSEO } from './utils/seo';
+import { buildCategoryUrl, buildWatchPath, extractVideoIdFromParam, resetDefaultSEO, setStaticRouteSEO } from './utils/seo';
 
 function parseRoute(
   pathname = (typeof window !== 'undefined' ? window.location.pathname : '/'),
@@ -45,7 +45,15 @@ function parseRoute(
     return { view: 'admin', videoId: null };
   }
   if (pathname === '/dmca' || pathname.startsWith('/dmca/')) {
-    return { view: 'dmca', videoId: null };
+    let dmcaVideoId = null;
+    if (search) {
+      try {
+        const params = new URLSearchParams(search);
+        const rawVideo = params.get('video') || params.get('videoId') || params.get('id') || '';
+        dmcaVideoId = extractVideoIdFromParam(rawVideo) || null;
+      } catch {}
+    }
+    return { view: 'dmca', videoId: dmcaVideoId };
   }
   if (pathname === '/terms' || pathname.startsWith('/terms/')) {
     return { view: 'terms', videoId: null };
@@ -61,11 +69,16 @@ function parseCatalogParams() {
   try {
     const params = new URLSearchParams(window.location.search);
     const p = parseInt(params.get('page') || '1', 10);
+    const resolved = resolveCatalogSelection(
+      params.get('category') || 'All',
+      params.get('search') || '',
+      params.get('sort') || 'newest'
+    );
     return {
       page: Number.isFinite(p) && p >= 1 ? p : 1,
-      category: params.get('category') || 'All',
-      sort: params.get('sort') || 'newest',
-      search: params.get('search') || '',
+      category: resolved.category,
+      sort: resolved.sort,
+      search: resolved.search,
     };
   } catch {
     return { page: 1, category: 'All', sort: 'newest', search: '' };
@@ -124,7 +137,7 @@ export default function App() {
     } else if (view === 'admin') {
       path = '/admin';
     } else if (view === 'dmca') {
-      path = '/dmca';
+      path = videoId ? `/dmca?video=${encodeURIComponent(videoId)}` : '/dmca';
     } else if (view === 'terms') {
       path = '/terms';
     } else if (view === 'privacy') {
@@ -134,13 +147,14 @@ export default function App() {
     // Provider scripts install document-level listeners. Crossing into or out of
     // an ad-free route requires a fresh document, including its history entry.
     const permitsAds = route => route === 'home' || route === 'watch';
-    if (permitsAds(currentView) !== permitsAds(view) && window.location.pathname !== path) {
+    const currentFullPath = `${window.location.pathname}${window.location.search}`;
+    if (permitsAds(currentView) !== permitsAds(view) && currentFullPath !== path) {
       if (replace) window.location.replace(path);
       else window.location.assign(path);
       return;
     }
 
-    if (window.location.pathname !== path) {
+    if (currentFullPath !== path) {
       if (replace) {
         window.history.replaceState({ view, videoId }, '', path);
       } else {
@@ -244,7 +258,7 @@ export default function App() {
   const loadCategoryCounts = async () => {
     try {
       const counts = await api.getCategoryCounts();
-      setCategoryCounts(counts);
+      setCategoryCounts(counts || {});
     } catch (err) {
       console.warn('Initial category counts load notice:', err);
     }
@@ -292,6 +306,12 @@ export default function App() {
     }
     resetDefaultSEO();
   }, [page, selectedCategory, sortBy, debouncedSearch, currentView]);
+
+  useEffect(() => {
+    if (currentView === 'dmca' || currentView === 'terms' || currentView === 'privacy') {
+      setStaticRouteSEO(currentView);
+    }
+  }, [currentView]);
 
   useEffect(() => {
     loadCategoryCounts();
@@ -380,6 +400,8 @@ export default function App() {
         selectedCategory={selectedCategory}
         onSelectCategory={(catId) => {
           setSelectedCategory(catId);
+          setSearchQuery('');
+          setDebouncedSearch('');
           if (currentView !== 'home') navigate('home');
         }}
         categoryCounts={categoryCounts}
@@ -419,6 +441,7 @@ export default function App() {
             onBookmarkToggle={handleBookmarkToggle}
             onOpenDMCA={(vidId) => navigate('dmca', vidId)}
             onTagClick={(tag) => {
+              setSelectedCategory('All');
               setSearchQuery(tag);
               navigate('home');
             }}
@@ -463,12 +486,17 @@ export default function App() {
         onSelectVideo={handleSelectVideo}
         onRemoveBookmark={handleBookmarkToggle}
         onClearAllBookmarks={() => setBookmarks([])}
+        allVideos={videos}
+        bookmarkIds={bookmarks}
       />
 
-      {/* Global Footer (Glassmorphic) with clearance for sticky ad */}
+      {/* Global Footer (Glassmorphic) with responsive clearance for desktop/mobile sticky ads */}
       <footer
-        className="w-full glass-panel border-t pt-8 pb-28 sm:pb-20 text-xs text-slate-500 dark:text-slate-400"
-        style={{ paddingBottom: 'calc(6rem + env(safe-area-inset-bottom, 0px))' }}
+        className={`w-full glass-panel border-t pt-8 text-xs text-slate-500 dark:text-slate-400 ${
+          currentView === 'home' || currentView === 'watch'
+            ? 'adcast-footer-clearance'
+            : 'pb-8'
+        }`}
       >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-5">
           {/* Dynamic Crawlable Categories & SEO Summary */}
@@ -481,7 +509,7 @@ export default function App() {
                 {getAvailableCategories(categoryCounts)
                   .filter((cat) => cat.id !== 'All' && (categoryCounts[cat.id] || 0) > 0)
                   .map((cat) => {
-                    const href = `/?category=${encodeURIComponent(cat.id)}`;
+                    const href = buildCategoryUrl('', cat.id);
                     return (
                       <a
                         key={`footer-cat-${cat.id}`}

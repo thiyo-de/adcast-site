@@ -5,7 +5,7 @@ import AdSlot from '../components/AdSlot';
 import { showRecommendationAdAfter } from '../services/adRendering';
 import { store, FALLBACK_THUMB } from '../services/store';
 import { api } from '../services/supabase';
-import { updateVideoSEO, resetDefaultSEO, set404SEO, buildWatchPath } from '../utils/seo';
+import { updateVideoSEO, resetDefaultSEO, set404SEO, buildWatchPath, getPlatformFallbackUrl } from '../utils/seo';
 
 export default function Watch({
   videoId,
@@ -103,11 +103,7 @@ export default function Watch({
     const fetchRelated = async () => {
       if (!video) return;
       try {
-        const related = await api.getRelatedVideos(
-          recommendationMode === 'category' ? video.category : (recommendationMode === 'smart' ? video.category : 'All'),
-          video.id,
-          12
-        );
+        const related = await api.getRelatedVideos(video, video.id, 12, { mode: recommendationMode });
         if (isMounted && related && related.length > 0) {
           setRelatedVideos(related);
           return;
@@ -130,9 +126,10 @@ export default function Watch({
     };
   }, [video?.id, video?.category, recommendationMode]);
 
-  const handleLike = () => {
+  const handleLike = async () => {
     if (!video) return;
-    const res = store.toggleLike(video.id);
+    const prevLiked = isLiked;
+    const res = await api.toggleVideoLike(video.id, prevLiked, likeCount);
     setIsLiked(res.isLiked);
     setLikeCount(res.totalLikes);
   };
@@ -154,7 +151,7 @@ export default function Watch({
         <div className="w-16 h-16 rounded-full bg-rose-500/10 border border-rose-500/20 text-rose-500 flex items-center justify-center mx-auto">
           <i className="ri-error-warning-line not-italic text-3xl"></i>
         </div>
-        <h2 className="text-xl font-bold text-slate-100">Stream Unavailable or Removed</h2>
+        <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">Stream Unavailable or Removed</h2>
         <p className="text-xs text-slate-400 max-w-md mx-auto">
           The requested video stream could not be found or may have been removed following a compliance review.
         </p>
@@ -288,11 +285,13 @@ export default function Watch({
       </div>
 
       {/* Main Player & Stream Details Container */}
-      <div className={`space-y-6 ${isCinemaMode ? 'relative z-50' : ''}`}>
+      <div className="space-y-6">
         {/* Centered / Theater-aware Player Section */}
         <div className={`space-y-4 ${isTheaterMode ? 'w-full' : 'max-w-5xl mx-auto'}`}>
-          {/* Player Container */}
-          <VideoPlayer key={video.id} video={video} />
+          {/* Player Container (Elevated alone during Cinema Mode so recommendations stay dimmed) */}
+          <div className={isCinemaMode ? 'relative z-50' : ''}>
+            <VideoPlayer key={video.id} video={video} />
+          </div>
 
           {/* Video Title & Badges */}
           <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -323,8 +322,8 @@ export default function Watch({
               </span>
             </div>
 
-            {/* Action Buttons (Frosted glass pills with 44px+ touch targets) */}
-            <div className="flex items-center gap-2">
+            {/* Action Buttons (Frosted glass pills with 44px+ touch targets & wrap on narrow phones) */}
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 onClick={handleLike}
                 className={`flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-full text-xs font-bold active:scale-95 transition-all ${
@@ -365,13 +364,7 @@ export default function Watch({
               {/* Direct Platform Fallback (Bypasses Safari 3rd-party cookie restrictions) */}
               {video.embed_url && (video.embed_url.includes('youtube.com') || video.embed_url.includes('instagram.com') || video.embed_url.includes('facebook.com')) && (
                 <a
-                  href={
-                    video.embed_url.includes('youtube.com/embed/')
-                      ? video.embed_url.replace('/embed/', '/watch?v=').split('?')[0]
-                      : video.embed_url.includes('facebook.com')
-                      ? decodeURIComponent(video.embed_url.split('href=')[1]?.split('&')[0] || video.embed_url)
-                      : video.embed_url.replace('/embed/', '/')
-                  }
+                  href={getPlatformFallbackUrl(video.embed_url)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="flex items-center gap-1.5 min-h-[44px] px-3.5 py-2 rounded-full glass-button text-xs font-bold text-rose-400 hover:text-rose-300 border border-rose-500/30 hover:border-rose-500/60 active:scale-95 transition-all"
@@ -604,7 +597,18 @@ export default function Watch({
 
       {/* Report Broken Stream / Notice Modal (UX15) */}
       {isReportModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md animate-fade-in">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md animate-fade-in"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Report Video Stream"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              setIsReportModalOpen(false);
+              setReportSubmitted(false);
+            }
+          }}
+        >
           <div className="w-full max-w-md bg-white dark:bg-[#121526] rounded-2xl border border-slate-200 dark:border-white/10 shadow-2xl p-5 sm:p-6 space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -617,7 +621,8 @@ export default function Watch({
                   setIsReportModalOpen(false);
                   setReportSubmitted(false);
                 }}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-800 dark:hover:text-white"
+                aria-label="Close report modal"
+                className="w-11 h-11 flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-800 dark:hover:text-white cursor-pointer"
               >
                 <i className="ri-close-line not-italic text-lg"></i>
               </button>
@@ -673,7 +678,12 @@ export default function Watch({
 
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={async () => {
+                      try {
+                        if (api.reportBrokenStream) {
+                          await api.reportBrokenStream(video, 'user_report_misleading_metadata');
+                        }
+                      } catch {}
                       setReportSubmitted(true);
                     }}
                     className="w-full p-3 rounded-xl bg-slate-100 dark:bg-white/[0.04] hover:bg-slate-200 dark:hover:bg-white/[0.08] text-left transition-colors flex items-center gap-3 group"

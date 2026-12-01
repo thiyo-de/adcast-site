@@ -61,11 +61,12 @@ export async function isSuppressed(embedUrl) {
 
     if (error) {
       console.warn('[DB SUPPRESSION CHECK NOTICE]', error.message);
-      return false;
+      return true;
     }
     return Boolean(data && data.length > 0);
-  } catch {
-    return false;
+  } catch (err) {
+    console.warn('[DB SUPPRESSION CHECK ERROR]', err?.message || err);
+    return true;
   }
 }
 

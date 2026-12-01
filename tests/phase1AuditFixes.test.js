@@ -74,15 +74,16 @@ test('store provides all 12 dedicated ExoClick slots matching dashboard 1-to-1',
   assert.equal(settings.slot_desktop_skyscraper_right.zoneId, '6100290');
 });
 
-test('CORE_CATEGORIES contains canonical categories including Indian Leaks and Home.jsx removes duplicate pills row', () => {
+test('CORE_CATEGORIES keeps original synced categories, Home removes CORE_CATEGORIES pills and uses Row-1 ads', () => {
   const catFilePath = path.join(rootDir, 'src', 'constants', 'categories.js');
   const catContent = fs.readFileSync(catFilePath, 'utf8');
 
-  // Must include canonical categories
-  const expectedCategoryIds = ['All', 'Trending', 'Indian Leaks', 'Creator Leaks', 'Amateur', 'Hardcore'];
+  const expectedCategoryIds = ['All', 'Trending', 'Movies', 'Indian Leaks', 'Creator Leaks', 'Amateur', 'Hardcore'];
   expectedCategoryIds.forEach((id) => {
     assert.ok(catContent.includes(`id: '${id}'`), `Must include category ${id}`);
   });
+  assert.ok(catContent.includes('ADMIN_CATEGORY_OPTIONS'), 'Must export shared ADMIN_CATEGORY_OPTIONS');
+  assert.ok(catContent.includes('getAvailableCategories'), 'Must export dynamic synced category selector');
 
   // Must NOT include deleted empty categories
   const removedCategories = ['POV', 'MILF', 'Asian', '4K Ultra'];
@@ -94,6 +95,7 @@ test('CORE_CATEGORIES contains canonical categories including Indian Leaks and H
   const homeFilePath = path.join(rootDir, 'src', 'pages', 'Home.jsx');
   const homeContent = fs.readFileSync(homeFilePath, 'utf8');
   assert.ok(!homeContent.includes('CORE_CATEGORIES.map'), 'Home.jsx must not render duplicate category pills');
+  assert.ok(homeContent.includes('showRecommendationAdAfter('), 'Home.jsx must share showRecommendationAdAfter for Row-1 24-cell symmetry');
 });
 
 test('Navbar.jsx hides Categories, Saved bookmarks, and Search bar when in Admin view', () => {
@@ -195,24 +197,25 @@ test('Admin.jsx and store synchronize all 12 ExoClick slots and self-heal stale 
   });
 });
 
-test('getAvailableCategories and computeCategoryCounts dynamically discover and count new categories', () => {
+test('getAvailableCategories and computeCategoryCounts count real synced DB categories and hide 0-count entries', () => {
   const sampleVideos = [
-    { id: '1', title: 'Video 1', category: 'Indian Leaks' },
-    { id: '2', title: 'Video 2', category: 'Indian Leaks' },
+    { id: '1', title: 'Video 1', category: 'Creator Leaks' },
+    { id: '2', title: 'Video 2', category: 'Creator Leaks' },
     { id: '3', title: 'Video 3', category: 'Cosplay' },
-    { id: '4', title: 'Video 4', category: 'Virtual Reality' }
+    { id: '4', title: 'Video 4', category: 'Movies' }
   ];
 
   const counts = computeCategoryCounts(sampleVideos);
-  assert.equal(counts.All, 4);
-  assert.equal(counts['Indian Leaks'], 2);
+  assert.equal(counts.All, 3);
+  assert.equal(counts['Creator Leaks'], 2);
+  assert.equal(counts.Movies, 1);
   assert.equal(counts['Cosplay'], 1, 'Must dynamically count custom category Cosplay');
-  assert.equal(counts['Virtual Reality'], 1, 'Must dynamically count custom category Virtual Reality');
+  assert.equal(counts['Indian Leaks'], undefined, 'Must not fake 0-count categories');
 
   const categories = getAvailableCategories(counts);
   const catIds = categories.map((c) => c.id);
-  assert.ok(catIds.includes('Cosplay'), 'getAvailableCategories must include Cosplay');
-  assert.ok(catIds.includes('Virtual Reality'), 'getAvailableCategories must include Virtual Reality');
+  assert.ok(catIds.includes('All') && catIds.includes('Creator Leaks') && catIds.includes('Movies') && catIds.includes('Cosplay'));
+  assert.ok(!catIds.includes('Indian Leaks'), '0-count categories must stay hidden until synced');
 });
 
 test('api.getLocalVideosPage performs round-robin category interleaving on All Streams feed', () => {

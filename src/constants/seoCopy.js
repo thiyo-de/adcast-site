@@ -17,7 +17,6 @@ export const FOOTER_SEO_SUMMARY =
 
 export const BOT_NAV_CATEGORIES = [
   'Trending',
-  'Indian Leaks',
   'Creator Leaks',
   'Hardcore',
   'Amateur',

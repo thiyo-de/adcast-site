@@ -1,71 +1,5 @@
-import dns from 'node:dns/promises';
+import { validateUrlDns } from './_ssrf.mjs';
 import { verifyAdminRequest } from './_adminAuth.mjs';
-
-// Checks whether an IP address is in a loopback, private, or cloud metadata range
-function isPrivateIp(ip) {
-  if (!ip) return true;
-  // IPv4 validation
-  if (ip.includes('.')) {
-    const parts = ip.split('.').map(n => parseInt(n, 10));
-    if (parts.length !== 4 || parts.some(isNaN)) return true;
-    if (parts[0] === 127) return true; // Loopback 127.0.0.0/8
-    if (parts[0] === 10) return true;  // Private 10.0.0.0/8
-    if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true; // Private 172.16.0.0/12
-    if (parts[0] === 192 && parts[1] === 168) return true; // Private 192.168.0.0/16
-    if (parts[0] === 169 && parts[1] === 254) return true; // Link-local / AWS metadata 169.254.0.0/16
-    if (parts[0] === 0 || parts[0] >= 224) return true;    // Current / Multicast / Reserved
-  }
-  // IPv6 validation
-  if (ip.includes(':')) {
-    const clean = ip.toLowerCase().trim();
-    if (clean === '::1' || clean === '::') return true;
-    if (clean.startsWith('fc') || clean.startsWith('fd') || clean.startsWith('fe80')) return true;
-    if (clean.includes(':ffff:')) {
-      const v4 = clean.split(':ffff:')[1];
-      if (v4 && isPrivateIp(v4)) return true;
-    }
-  }
-  return false;
-}
-
-// Validates URL scheme and resolves DNS hostnames to verify absence of private IPs
-async function validateUrlDns(rawUrl) {
-  let parsed;
-  try {
-    parsed = new URL(rawUrl);
-  } catch {
-    throw new Error('Malformed URL provided.');
-  }
-
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error(`Invalid protocol: ${parsed.protocol}. Only http: and https: are permitted.`);
-  }
-
-  const host = parsed.hostname.toLowerCase();
-  if (
-    host === 'localhost' ||
-    host.endsWith('.local') ||
-    host === '127.0.0.1' ||
-    host === '0.0.0.0' ||
-    host === '::1'
-  ) {
-    throw new Error('Destination blocked by SSRF defense.');
-  }
-
-  // Pre-resolve hostname via DNS and check every returned IP address
-  const addresses = await dns.lookup(host, { all: true });
-  if (!addresses || addresses.length === 0) {
-    throw new Error(`DNS resolution failed for host: ${host}`);
-  }
-
-  for (const record of addresses) {
-    if (isPrivateIp(record.address)) {
-      throw new Error(`SSRF Blocked: ${host} resolved to internal/private IP ${record.address}`);
-    }
-  }
-
-  return { parsed, host, ip: addresses[0].address };
-}
 
 // Netlify Serverless Function: Autonomous Source Discovery
 export default async (req, context) => {
@@ -171,11 +105,13 @@ export default async (req, context) => {
 
   try {
 
-    // Check Cloudflare / Bot Protection
+    const contentType = res.headers.get('content-type') || '';
+    const textData = await res.text().catch(() => '');
+
+    // Check Cloudflare / Bot Protection using the single-read body buffer
     const cfMitigated = res.headers.get('cf-mitigated') || '';
     if (cfMitigated.toLowerCase().includes('challenge') || res.status === 403 || res.status === 503) {
-      const textSample = await res.text().catch(() => '');
-      if (textSample.includes('cf-browser-verification') || textSample.includes('challenge-platform') || textSample.includes('Turnstile')) {
+      if (textData.includes('cf-browser-verification') || textData.includes('challenge-platform') || textData.includes('Turnstile')) {
         return new Response(JSON.stringify({
           ok: false,
           status: 'blocked_challenge',
@@ -186,9 +122,6 @@ export default async (req, context) => {
         });
       }
     }
-
-    const contentType = res.headers.get('content-type') || '';
-    const textData = await res.text();
 
     // Check JSON API
     if (contentType.includes('application/json') || (textData.startsWith('{') && textData.endsWith('}'))) {

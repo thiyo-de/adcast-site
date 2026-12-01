@@ -627,16 +627,33 @@ export const store = {
     );
     if (all.length === 0) return [];
 
-    // 1. Same Category Tab (strictly filtered to category, falling back to popular if sparse)
+    // 1. Same Category Tab (strictly matches synced category, topping up from popular if sparse)
     if (mode === 'category') {
       const match = all
-        .filter(v => v.category && v.category.toLowerCase() === (currentVideo.category || '').toLowerCase())
+        .filter((v) => v.category && v.category.toLowerCase() === (currentVideo.category || '').toLowerCase())
         .sort((a, b) => (b.views || 0) - (a.views || 0));
-      if (match.length >= limit) return match.slice(0, limit);
+      if (match.length >= limit || isMoviesContext) return match.slice(0, limit);
       const others = all
-        .filter(v => !match.some(m => m.id === v.id))
+        .filter((v) => !match.some((m) => m.id === v.id))
         .sort((a, b) => (b.views || 0) - (a.views || 0));
       return [...match, ...others].slice(0, limit);
+    }
+
+    // 1b. Similar Tags Tab
+    if (mode === 'tags') {
+      const currentTags = (currentVideo.tags || []).map((t) => String(t).toLowerCase()).filter(Boolean);
+      const ranked = all
+        .map((video) => {
+          const videoTags = (video.tags || []).map((t) => String(t).toLowerCase());
+          const sharedCount = videoTags.filter((t) => currentTags.includes(t)).length;
+          return { video, sharedCount };
+        })
+        .sort((a, b) => {
+          if (b.sharedCount !== a.sharedCount) return b.sharedCount - a.sharedCount;
+          return (b.video.views || 0) - (a.video.views || 0);
+        });
+
+      return ranked.slice(0, limit).map((item) => item.video);
     }
 
     // 2. Most Viewed Tab (strictly sorted by total views)
@@ -913,7 +930,7 @@ export const store = {
   },
 
   // Likes
-  toggleLike(videoId) {
+  toggleLike(videoId, fallbackLikes = 0) {
     try {
       const likes = JSON.parse(localStorage.getItem(STORAGE_KEYS.LIKES) || '[]');
       const index = likes.indexOf(videoId);
@@ -928,16 +945,23 @@ export const store = {
       }
       localStorage.setItem(STORAGE_KEYS.LIKES, JSON.stringify(updated));
 
+      let foundInLocal = false;
       const list = this.getVideos().map(v => {
         if (v.id === videoId) {
-          return { ...v, likes: Math.max(0, (v.likes || 0) + diff) };
+          foundInLocal = true;
+          return { ...v, likes: Math.max(0, (v.likes ?? fallbackLikes ?? 0) + diff) };
         }
         return v;
       });
-      this.saveVideos(list);
-      return { isLiked: diff === 1, totalLikes: list.find(v => v.id === videoId)?.likes || 0 };
+      if (foundInLocal) {
+        this.saveVideos(list);
+      }
+      const nextCount = foundInLocal
+        ? list.find(v => v.id === videoId)?.likes || 0
+        : Math.max(0, (Number(fallbackLikes) || 0) + diff);
+      return { isLiked: diff === 1, totalLikes: nextCount };
     } catch (e) {
-      return { isLiked: false, totalLikes: 0 };
+      return { isLiked: false, totalLikes: Math.max(0, Number(fallbackLikes) || 0) };
     }
   },
 

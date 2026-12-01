@@ -72,6 +72,15 @@ test('getDueSources respects future next_run_at schedules while still discoverin
   const due = await getDueSources(null, mockDb);
   assert.equal(due.length, 1);
   assert.equal(due[0].id, 'unmapped-new');
+
+  const dueCron = await getDueSources('due', mockDb);
+  assert.equal(dueCron.length, 1);
+  assert.equal(dueCron[0].id, 'unmapped-new');
+
+  const autoSyncYml = fs.readFileSync(path.join(rootDir, '.github/workflows/auto-sync.yml'), 'utf8');
+  assert.ok(autoSyncYml.includes('concurrency:'));
+  assert.ok(autoSyncYml.includes('--source="${INPUT_SOURCE_ID:-due}"'));
+  assert.ok(fs.existsSync(path.join(rootDir, '.github/workflows/ci.yml')));
 });
 
 test('adcast-sync-engine/sources.json keeps only active HornyLeak feed and removes dead mydesi-top entry', () => {

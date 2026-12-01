@@ -48,6 +48,32 @@ export function extractVideoIdFromParam(param) {
   return decoded.trim();
 }
 
+export function buildCategoryUrl(origin = '', category = 'All', page = 1) {
+  const cleanOrigin = origin ? String(origin).replace(/\/+$/, '') : '';
+  const params = new URLSearchParams();
+  if (category && category !== 'All') params.set('category', category);
+  if (Number.isFinite(Number(page)) && Number(page) > 1) params.set('page', String(Math.floor(Number(page))));
+  const qs = params.toString();
+  return qs ? `${cleanOrigin}/?${qs}` : `${cleanOrigin}/`;
+}
+
+export function getPlatformFallbackUrl(embedUrl = '') {
+  if (!embedUrl || typeof embedUrl !== 'string') return '';
+  if (embedUrl.includes('youtube.com/embed/')) {
+    const idPart = embedUrl.split('youtube.com/embed/')[1]?.split(/[?&#/]/)[0] || '';
+    return idPart ? `https://www.youtube.com/watch?v=${encodeURIComponent(idPart)}` : embedUrl;
+  }
+  if (embedUrl.includes('facebook.com')) {
+    try {
+      const parsed = new URL(embedUrl);
+      const hrefParam = parsed.searchParams.get('href');
+      if (hrefParam) return hrefParam;
+    } catch {}
+    return decodeURIComponent(embedUrl.split('href=')[1]?.split('&')[0] || embedUrl);
+  }
+  return embedUrl.replace('/embed/', '/');
+}
+
 function getSafeLocationUrl() {
   if (typeof window === 'undefined' || !window.location?.href) return null;
   try {
@@ -111,7 +137,19 @@ export function formatIsoDuration(duration) {
   }
 
   if (typeof duration === 'string') {
-    const numMatch = duration.match(/(\d+)/);
+    const unitHours = duration.match(/(\d+)\s*h/i);
+    const unitMins = duration.match(/(\d+)\s*m(?!s)/i);
+    const unitSecs = duration.match(/(\d+)\s*s/i);
+    if (unitHours || unitMins || unitSecs) {
+      const h = unitHours ? parseInt(unitHours[1], 10) : 0;
+      const m = unitMins ? parseInt(unitMins[1], 10) : 0;
+      const s = unitSecs ? parseInt(unitSecs[1], 10) : 0;
+      if (h > 0) return `PT${h}H${m}M${s}S`;
+      if (m > 0) return `PT${m}M${s}S`;
+      return `PT${s}S`;
+    }
+
+    const numMatch = duration.match(/^(\d+)$/);
     if (numMatch) {
       const mins = parseInt(numMatch[1], 10);
       return `PT${mins}M`;
@@ -151,17 +189,20 @@ export function updateVideoSEO(video) {
 
   // Construct keyword list
   const tagList = Array.isArray(video.tags) ? video.tags : [];
-  const baseKeywords = [
-    video.title,
-    video.category,
-    'trending indian leaks',
-    'onlyfans leaks',
-    'fuck leaks video',
-    'trending movies',
-    'hd video stream',
-    'watch online',
-    'hornyleaks'
-  ];
+  const isMainstreamMovies = video.category === 'Movies';
+  const baseKeywords = isMainstreamMovies
+    ? [video.title, 'Movies', 'trending movies', 'hd movies stream', 'watch online free', 'hornyleaks']
+    : [
+        video.title,
+        video.category,
+        'trending indian leaks',
+        'onlyfans leaks',
+        'fuck leaks video',
+        'trending movies',
+        'hd video stream',
+        'watch online',
+        'hornyleaks'
+      ];
   const combinedKeywords = Array.from(new Set([...tagList, ...baseKeywords]))
     .filter(Boolean)
     .join(', ');
@@ -188,7 +229,7 @@ export function updateVideoSEO(video) {
   setMetaTag('meta[name="twitter:image"]', 'name', 'twitter:image', imageUrl);
 
   // 4. Google / Yandex Rich Snippets: schema.org/VideoObject JSON-LD
-  const isoDuration = formatIsoDuration(video.duration);
+  const isoDuration = formatIsoDuration(video.duration_seconds || video.duration);
   const directMediaUrl = [video.stream_url, video.embed_url].find(isDirectMediaFile) || null;
   const playerEmbedUrl = video.embed_url || canonicalUrl;
 
@@ -261,5 +302,38 @@ export function resetDefaultSEO() {
   setMetaTag('meta[name="twitter:image"]', 'name', 'twitter:image', DEFAULT_IMAGE);
 
   upsertJsonLd('adcast-jsonld-website', buildWebsiteJsonLd(origin));
+  removeElementById('adcast-jsonld-video');
+}
+
+const STATIC_ROUTE_META = {
+  dmca: {
+    title: `DMCA & Content Removal Policy | ${SITE_NAME}`,
+    description: 'Submit formal DMCA intellectual property removal requests for third-party embeds indexed on HornyLeaks.'
+  },
+  terms: {
+    title: `Terms of Service | ${SITE_NAME}`,
+    description: 'Read the Terms of Service and 18+ age eligibility requirements for using HornyLeaks.'
+  },
+  privacy: {
+    title: `Privacy Policy | ${SITE_NAME}`,
+    description: 'Learn how HornyLeaks handles anonymous browsing, local storage, and third-party advertising partners.'
+  }
+};
+
+export function setStaticRouteSEO(routeKey) {
+  const meta = STATIC_ROUTE_META[routeKey];
+  if (!meta) return;
+  const loc = getSafeLocationUrl();
+  const origin = loc?.origin || SITE_ORIGIN;
+  const canonicalUrl = `${origin}/${routeKey}`;
+
+  document.title = meta.title;
+  setMetaTag('meta[name="robots"]', 'name', 'robots', 'index, follow');
+  setMetaTag('meta[name="description"]', 'name', 'description', meta.description);
+  setLinkTag('canonical', canonicalUrl);
+  setMetaTag('meta[property="og:title"]', 'property', 'og:title', meta.title);
+  setMetaTag('meta[property="og:description"]', 'property', 'og:description', meta.description);
+  setMetaTag('meta[property="og:url"]', 'property', 'og:url', canonicalUrl);
+  setMetaTag('meta[property="og:type"]', 'property', 'og:type', 'website');
   removeElementById('adcast-jsonld-video');
 }

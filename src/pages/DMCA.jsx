@@ -1,11 +1,14 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { api } from '../services/supabase';
 import { store } from '../services/store';
+import { buildWatchPath } from '../utils/seo';
 
 export default function DMCA({ initialVideoId, onBack }) {
-  const reportedVideo = initialVideoId ? store.getVideoById(initialVideoId) : null;
-  const [videoUrl, setVideoUrl] = useState(
-    initialVideoId ? `${window.location.origin}/watch/${initialVideoId}` : ''
+  const [reportedVideo, setReportedVideo] = useState(() =>
+    initialVideoId ? store.getVideoById(initialVideoId) : null
+  );
+  const [videoUrl, setVideoUrl] = useState(() =>
+    initialVideoId && typeof window !== 'undefined' ? `${window.location.origin}/watch/${initialVideoId}` : ''
   );
   const [claimantName, setClaimantName] = useState('');
   const [claimantEmail, setClaimantEmail] = useState('');
@@ -13,6 +16,35 @@ export default function DMCA({ initialVideoId, onBack }) {
   const [isSubmitted, setIsSubmitted] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState(null);
+
+  useEffect(() => {
+    if (!initialVideoId) {
+      setReportedVideo(null);
+      return;
+    }
+    let active = true;
+    const localMatch = store.getVideoById(initialVideoId);
+    if (localMatch) {
+      setReportedVideo(localMatch);
+      if (typeof window !== 'undefined') {
+        setVideoUrl(`${window.location.origin}${buildWatchPath(localMatch)}`);
+      }
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      setVideoUrl(`${window.location.origin}/watch/${encodeURIComponent(initialVideoId)}`);
+    }
+    api.getVideosByIds([initialVideoId]).then((rows) => {
+      if (!active || !rows || !rows[0]) return;
+      setReportedVideo(rows[0]);
+      if (typeof window !== 'undefined') {
+        setVideoUrl(`${window.location.origin}${buildWatchPath(rows[0])}`);
+      }
+    }).catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [initialVideoId]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();

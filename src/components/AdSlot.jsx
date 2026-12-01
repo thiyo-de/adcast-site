@@ -5,13 +5,18 @@ import { store, useAdSettings, isPlaceholderAdCode } from '../services/store';
 import { hasRenderedAd, getAdFrameLayout } from '../services/adRendering';
 import { useAdBlock } from '../services/adBlockContext';
 import { AD_BLOCK_STATES } from '../services/adBlockDetection';
+import { useAgeConfirmed } from '../services/ageVerification';
 
 export default function AdSlot({ slotId, className = '', devBadge = true, onAdLoaded = null }) {
   const containerRef = useRef(null);
   const outerWrapperRef = useRef(null);
   const [isLoaded, setIsLoaded] = useState(false);
+  const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
+  const [isFillTimedOut, setIsFillTimedOut] = useState(false);
   const [adHeadline, setAdHeadline] = useState('');
+  const [hasNativeLink, setHasNativeLink] = useState(false);
   const adSettings = useAdSettings();
+  const ageConfirmed = useAgeConfirmed();
 
   const isMobileViewport = useMobileAdViewport();
 
@@ -42,15 +47,25 @@ export default function AdSlot({ slotId, className = '', devBadge = true, onAdLo
       : (targetSlotId === 'slot_desktop_skyscraper_left' || targetSlotId === 'slot_desktop_skyscraper_right')
         ? 160
         : undefined;
-  const enabled = activeSlot?.isActive && !isPlaceholderAdCode(effectiveCode) && !isAdBlockSuspected;
+  const enabled = ageConfirmed && activeSlot?.isActive && !isPlaceholderAdCode(effectiveCode) && !isAdBlockSuspected;
+  const isInlineReserveEligible =
+    targetSlotId === 'slot_top_banner' ||
+    targetSlotId === 'slot_top_banner_mobile' ||
+    targetSlotId === 'slot_below_player';
+  const reservedHeight = targetSlotId === 'slot_top_banner' ? 90 : isInlineReserveEligible ? 250 : 0;
 
   useEffect(() => {
     setIsLoaded(false);
+    setHasLoadedOnce(false);
+    setIsFillTimedOut(false);
     if (!enabled || !containerRef.current) return;
     let isMounted = true;
     const container = containerRef.current;
     const wrapper = outerWrapperRef.current;
     const backgrounds = new Map();
+    const fillTimer = isInlineReserveEligible ? setTimeout(() => {
+      if (isMounted) setIsFillTimedOut(true);
+    }, 2200) : null;
     function widgetImageReady() {
       // ExoClick can fill ordinary banner zones with a multi-item native widget.
       return Array.from(container.querySelectorAll('.msg-native-widget-item-image, .exo-native-widget-item-image')).some(media => {
@@ -110,6 +125,7 @@ export default function AdSlot({ slotId, className = '', devBadge = true, onAdLo
       const creative = isNative && container.querySelector('.msg-native-widget-item, .exo-native-widget-item');
       const delivered = widgetImageReady() || hasRenderedAd(creative || container, loadedFrames);
       setIsLoaded(delivered);
+      if (delivered) setHasLoadedOnce(true);
       onAdLoaded?.(delivered);
       if (!delivered && !isNative) wrapper.style.height = '0px';
     }
@@ -134,6 +150,7 @@ export default function AdSlot({ slotId, className = '', devBadge = true, onAdLo
 
     return () => {
       isMounted = false;
+      if (fillTimer) clearTimeout(fillTimer);
       observer.disconnect();
       resizeObserver?.disconnect();
       window.removeEventListener('resize', updateDelivery);
@@ -145,12 +162,16 @@ export default function AdSlot({ slotId, className = '', devBadge = true, onAdLo
       wrapper.style.removeProperty('height');
       unmount();
     };
-  }, [effectiveCode, enabled, targetSlotId, frameWidth, isNative, onAdLoaded]);
+  }, [effectiveCode, enabled, targetSlotId, frameWidth, isNative, isInlineReserveEligible, onAdLoaded]);
 
-  // Extract ExoClick's headline text from their rendered DOM so we can render it
-  // in our own styled section while keeping ExoClick's click-tracking link intact.
+  // Extract ExoClick's headline text and link presence from their rendered DOM
+  // so clicking anywhere on our card text delegates cleanly to ExoClick's link.
   useEffect(() => {
-    if (!isLoaded || !isNative || !containerRef.current) { setAdHeadline(''); return; }
+    if (!isLoaded || !isNative || !containerRef.current) {
+      setAdHeadline('');
+      setHasNativeLink(false);
+      return;
+    }
     const el = containerRef.current;
     const text =
       el.querySelector('.exo-native-widget-item-title, .msg-native-widget-item-title')?.textContent?.trim() ||
@@ -158,6 +179,7 @@ export default function AdSlot({ slotId, className = '', devBadge = true, onAdLo
       el.querySelector('a[href]')?.textContent?.trim() ||
       '';
     setAdHeadline(text);
+    setHasNativeLink(Boolean(el.querySelector('a[href]')));
   }, [isLoaded, isNative]);
 
   if (!enabled) return null;
@@ -168,7 +190,7 @@ export default function AdSlot({ slotId, className = '', devBadge = true, onAdLo
         data-ad-slot={targetSlotId}
         inert={isLoaded ? undefined : ''}
         aria-hidden={isLoaded ? undefined : true}
-        data-ad-state={isLoaded ? 'loaded' : 'loading'}
+        data-ad-state={isLoaded ? 'loaded' : hasLoadedOnce || isFillTimedOut ? 'unfilled' : 'loading'}
         className={`flex flex-col ${
           isLoaded
             ? `relative rounded-2xl glass-card overflow-hidden h-full ${className}`
@@ -197,9 +219,16 @@ export default function AdSlot({ slotId, className = '', devBadge = true, onAdLo
           </div>
         </div>
 
-        {/* Info section — mirrors VideoCard's p-3.5 block exactly */}
+        {/* Info section — mirrors VideoCard and forwards clicks cleanly to ExoClick's anchor */}
         {isLoaded && (
-          <div className="p-3.5 flex flex-col flex-1 justify-between gap-2.5">
+          <div
+            onClick={(e) => {
+              if (e.target.closest('a[href]')) return;
+              const providerAnchor = containerRef.current?.querySelector('a[href]');
+              if (providerAnchor) providerAnchor.click();
+            }}
+            className={`p-3.5 flex flex-col flex-1 justify-between gap-2.5 ${hasNativeLink ? 'cursor-pointer' : ''}`}
+          >
             <div>
               {/* Category slot → Sponsored label (same style as video category tag) */}
               <span className="inline-block text-[10px] font-bold uppercase tracking-wider text-rose-500 dark:text-rose-400 mb-0.5">
@@ -221,13 +250,17 @@ export default function AdSlot({ slotId, className = '', devBadge = true, onAdLo
   }
 
   const showDisclosure = targetSlotId !== 'slot_sticky_footer' && targetSlotId !== 'slot_sticky_footer_mobile' && targetSlotId !== 'slot_native_feed';
+  const bannerState = isLoaded ? 'loaded' : (!isInlineReserveEligible || hasLoadedOnce || isFillTimedOut ? 'unfilled' : 'loading');
 
   return (
     <div
       data-ad-slot={targetSlotId}
-      data-ad-state={isLoaded ? 'loaded' : 'loading'}
+      data-ad-state={bannerState}
       className={`relative min-w-0 w-full mx-auto self-start flex flex-col items-center ${className}`}
-      style={{ maxWidth: frameWidth }}
+      style={{
+        maxWidth: frameWidth,
+        minHeight: bannerState === 'loading' && reservedHeight > 0 ? reservedHeight : undefined
+      }}
     >
       {/* Dev Mode Badge */}
       {isDevMode && devBadge && (

@@ -1,4 +1,4 @@
-import { buildWatchPath } from '../../src/utils/seo.js';
+import { buildCategoryUrl, buildWatchPath } from '../../src/utils/seo.js';
 
 const DEFAULT_SITE_URL = 'https://hornyleaks.site';
 const FALLBACK_SUPABASE_URL = 'https://hrvlgnnetoexdbaaebfo.supabase.co';
@@ -63,16 +63,20 @@ export function buildSitemapXml(videos = [], siteOrigin = DEFAULT_SITE_URL) {
     { loc: `${origin}/privacy`, changefreq: 'monthly', priority: '0.3' }
   ];
 
+  const activeVideos = (videos || []).filter(
+    (v) => v && v.is_active !== false && v.health_state !== 'quarantined'
+  );
+
   const categories = Array.from(
     new Set(
-      (videos || [])
+      activeVideos
         .map((v) => v?.category)
         .filter((cat) => typeof cat === 'string' && cat.trim() && cat !== 'All')
     )
   );
 
   const categoryPages = categories.map((cat) => ({
-    loc: `${origin}/?category=${encodeURIComponent(cat)}`,
+    loc: `${origin}${buildCategoryUrl('', cat)}`,
     changefreq: 'daily',
     priority: '0.8'
   }));
@@ -147,7 +151,7 @@ ${videoXml}
 `;
 }
 
-async function fetchActiveVideosFromSupabase() {
+export async function fetchActiveVideosFromSupabase(fetchImpl = fetch) {
   const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || FALLBACK_SUPABASE_URL).replace(/\/+$/, '');
   const supabaseKey =
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
@@ -156,9 +160,10 @@ async function fetchActiveVideosFromSupabase() {
     FALLBACK_ANON_KEY;
 
   const pageSize = 500;
+  const maxUrlsetRows = 45000;
   const allVideos = [];
 
-  for (let offset = 0; offset < 5000; offset += pageSize) {
+  for (let offset = 0; offset < maxUrlsetRows; offset += pageSize) {
     const endpoint =
       `${supabaseUrl}/rest/v1/videos` +
       `?select=id,title,embed_url,thumbnail_url,duration,duration_seconds,category,tags,views,rating,quality,created_at,is_active,health_state,publication_state` +
@@ -166,7 +171,7 @@ async function fetchActiveVideosFromSupabase() {
       `&order=created_at.desc` +
       `&limit=${pageSize}&offset=${offset}`;
 
-    const res = await fetch(endpoint, {
+    const res = await fetchImpl(endpoint, {
       headers: {
         apikey: supabaseKey,
         Authorization: `Bearer ${supabaseKey}`,
@@ -174,7 +179,9 @@ async function fetchActiveVideosFromSupabase() {
       }
     });
 
-    if (!res.ok) break;
+    if (!res.ok) {
+      throw new Error(`Supabase sitemap fetch failed (HTTP ${res.status})`);
+    }
     const rows = await res.json();
     if (!Array.isArray(rows) || rows.length === 0) break;
     allVideos.push(...rows);
@@ -184,7 +191,8 @@ async function fetchActiveVideosFromSupabase() {
   return allVideos;
 }
 
-export default async (req) => {
+export async function generateSitemapResponse(req, options = {}) {
+  const fetchImpl = options.fetchImpl || fetch;
   try {
     const reqUrl = new URL(req.url);
     const origin =
@@ -192,7 +200,7 @@ export default async (req) => {
         ? DEFAULT_SITE_URL
         : reqUrl.origin;
 
-    const videos = await fetchActiveVideosFromSupabase();
+    const videos = await fetchActiveVideosFromSupabase(fetchImpl);
     const xml = buildSitemapXml(videos, origin);
 
     return new Response(xml, {
@@ -203,13 +211,14 @@ export default async (req) => {
       }
     });
   } catch (err) {
-    const fallbackXml = buildSitemapXml([], DEFAULT_SITE_URL);
-    return new Response(fallbackXml, {
-      status: 200,
+    return new Response('Sitemap temporarily unavailable', {
+      status: 503,
       headers: {
-        'Content-Type': 'application/xml; charset=utf-8',
-        'Cache-Control': 'public, max-age=60'
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'no-store'
       }
     });
   }
-};
+}
+
+export default async (req) => generateSitemapResponse(req);

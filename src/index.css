@@ -69,10 +69,19 @@
   pointer-events: auto;
 }
 
-.adcast-inline-placement:not(:has([data-ad-state="loaded"])) {
+.adcast-inline-placement:has([data-ad-state="unfilled"]) {
   height: 0;
   margin-block: 0;
   overflow: hidden;
+}
+
+.adcast-footer-clearance {
+  padding-bottom: calc(17.5rem + env(safe-area-inset-bottom, 0px));
+}
+@media (min-width: 768px) {
+  .adcast-footer-clearance {
+    padding-bottom: calc(6.5rem + env(safe-area-inset-bottom, 0px));
+  }
 }
 
 .adcast-ad-content > iframe,
@@ -103,12 +112,12 @@
 
   .ex-over-top .ex-over-btn {
     position: absolute !important;
-    top: 20px !important;
-    right: 20px !important;
-    width: 38px !important;
-    height: 38px !important;
-    min-width: 38px !important;
-    min-height: 38px !important;
+    top: calc(12px + env(safe-area-inset-top, 0px)) !important;
+    right: calc(16px + env(safe-area-inset-right, 0px)) !important;
+    width: 44px !important;
+    height: 44px !important;
+    min-width: 44px !important;
+    min-height: 44px !important;
     background: rgba(0, 0, 0, 0.8) !important;
     color: #ffffff !important;
     border: 1.5px solid rgba(255, 255, 255, 0.4) !important;

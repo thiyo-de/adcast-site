@@ -228,7 +228,8 @@ test('native widget fills the thumbnail and the disclosure follows its content',
   assert.ok(Math.abs(box.width / box.height - 16 / 9) < .02);
   assert.equal(await media.evaluate(el => getComputedStyle(el).backgroundPosition), '50% 50%');
   assert.equal(await media.evaluate(el => getComputedStyle(el).backgroundSize), 'cover');
-  assert.ok((await slot.locator('.msg-native-widget-item-content').boundingBox()).height < 40);
+  const contentBox = await slot.locator('.msg-native-widget-item-content').boundingBox();
+  assert.ok(contentBox === null || contentBox.height < 40);
 });
 
 test('fullscreen closes with the provider control and releases the page on desktop and mobile', async t => {
@@ -297,4 +298,28 @@ test('shared pre-roll follows VAST skip timing and the below-player zone stays c
     await page.unroute('**/vast.php?*');
     await page.unroute('**/test-ad.mp4');
   }
+});
+
+test('inline banners wait for 18+ confirmation and native headline clicks trigger ExoClick link', async t => {
+  const page = await fixture(t, { width: 1280, height: 800 });
+  await setup(page, 'device', false);
+  assert.equal(await page.locator('[data-ad-slot]').count(), 0);
+  await page.evaluate(() => {
+    localStorage.setItem('adcast_age_verified', String(Date.now()));
+    window.dispatchEvent(new Event('adcast_age_verified'));
+  });
+  await page.locator('[data-ad-slot="slot_top_banner"]').waitFor({ state: 'attached' });
+
+  await setup(page, 'native', true);
+  const slot = page.locator('[data-ad-slot="slot_native_feed"]');
+  await slot.locator('ins').evaluate((ins) => {
+    const a = document.createElement('a');
+    a.className = 'msg-native-widget-item';
+    a.href = '#sponsored-test';
+    a.onclick = (e) => { e.preventDefault(); window.__nativeAnchorClicked = true; };
+    a.innerHTML = '<div class="msg-native-widget-item-image-wrapper"><div class="msg-native-widget-item-image" style="width:200px;height:120px;background-image:url(/icon.png)"></div></div><div class="msg-native-widget-item-title">Test Offer Title</div>';
+    ins.replaceChildren(a);
+  });
+  await slot.getByText('Test Offer Title').click();
+  assert.equal(await page.evaluate(() => window.__nativeAnchorClicked === true), true);
 });

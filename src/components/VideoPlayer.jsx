@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { store, useAdSettings, parseToEmbedUrl, isDirectVideoUrl, needsStreamResolution, resolveStreamUrl } from '../services/store';
 import { useAdBlock } from '../services/adBlockContext';
 import { resolveVastAd, vastSkipSeconds } from '../utils/vast';
@@ -31,31 +31,65 @@ export default function VideoPlayer({ video, onEnded }) {
   const rawUrl = video?.stream_url || video?.embed_url || '';
   const resolvedEmbedUrl = parseToEmbedUrl(rawUrl);
 
-  // Dynamically resolve Onestream movies, MyDesi, and HornyLeaks into direct streams / clean embed players
-  useEffect(() => {
-    let isMounted = true;
-    if (needsStreamResolution(rawUrl)) {
-      setIsResolvingStream(true);
-      resolveStreamUrl(rawUrl)
-        .then((resolved) => {
-          if (isMounted && resolved) {
-            setDirectStreamUrl(resolved);
-          }
-        })
-        .catch((err) => console.warn('Stream resolution fallback:', err))
-        .finally(() => {
-          if (isMounted) setIsResolvingStream(false);
-        });
-    } else {
-      setDirectStreamUrl('');
-      setIsResolvingStream(false);
+  const triggerStreamResolve = useCallback(async (signalObj = { cancelled: false }) => {
+    if (!needsStreamResolution(rawUrl)) {
+      if (!signalObj.cancelled) {
+        setDirectStreamUrl('');
+        setIsResolvingStream(false);
+      }
+      return '';
     }
-    return () => {
-      isMounted = false;
-    };
+
+    if (!signalObj.cancelled) setIsResolvingStream(true);
+    try {
+      const resolved = await resolveStreamUrl(rawUrl);
+      if (!signalObj.cancelled && resolved) {
+        setDirectStreamUrl(resolved);
+      }
+      return resolved || '';
+    } catch (err) {
+      console.warn('Stream resolution fallback:', err);
+      return '';
+    } finally {
+      if (!signalObj.cancelled) setIsResolvingStream(false);
+    }
   }, [rawUrl]);
 
+  // Dynamically resolve Onestream movies, MyDesi, and HornyLeaks into direct streams / clean embed players
+  useEffect(() => {
+    const signalObj = { cancelled: false };
+    triggerStreamResolve(signalObj);
+    return () => {
+      signalObj.cancelled = true;
+    };
+  }, [triggerStreamResolve]);
+
   const activeMediaUrl = directStreamUrl || resolvedEmbedUrl;
+
+  // Attach dynamic hls.js playback for .m3u8 manifests in browsers lacking native HLS
+  useEffect(() => {
+    if (!isPlaying || showPreRoll || playbackError) return;
+    const el = videoRef.current;
+    if (!el || !activeMediaUrl || !/\.m3u8(\?|$)/i.test(activeMediaUrl)) return;
+    if (el.canPlayType('application/vnd.apple.mpegurl')) return;
+
+    let hlsInstance = null;
+    let cancelled = false;
+    import(/* @vite-ignore */ 'https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.mjs')
+      .then((mod) => {
+        if (cancelled || !mod?.default?.isSupported?.() || !videoRef.current) return;
+        const Hls = mod.default;
+        hlsInstance = new Hls();
+        hlsInstance.loadSource(activeMediaUrl);
+        hlsInstance.attachMedia(videoRef.current);
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+      hlsInstance?.destroy?.();
+    };
+  }, [isPlaying, showPreRoll, playbackError, activeMediaUrl]);
 
   const recordAdDiagnostic = (code, message) => {
     if (typeof window !== 'undefined') {
@@ -276,6 +310,11 @@ export default function VideoPlayer({ video, onEnded }) {
   function updateSkipTime(media) {
     const offsets = adData?.skipOffsets || [];
     const seconds = offsets.map(offset => vastSkipSeconds(offset, media.duration));
+    if (offsets.length === 0) {
+      const defaultSkip = Math.min(5, Math.max(1, Math.floor(media.duration || 5)));
+      setCountdown(Math.max(0, Math.ceil(defaultSkip - media.currentTime)));
+      return;
+    }
     const available = seconds.length > 0 && seconds.every(value => value !== null);
     setCountdown(available ? Math.max(0, Math.ceil(Math.max(...seconds) - media.currentTime)) : null);
   }
@@ -297,7 +336,7 @@ export default function VideoPlayer({ video, onEnded }) {
   if (!video) return null;
 
   return (
-    <div className="relative w-full aspect-video bg-black rounded-2xl overflow-hidden border border-slate-200/80 dark:border-white/10 shadow-2xl group select-none">
+    <div className="relative isolate w-full aspect-video bg-black rounded-2xl overflow-hidden border border-slate-200/80 dark:border-white/10 shadow-2xl group select-none">
       {/* 1. Initial Poster State (Cinematic 16:9) */}
       {!isPlaying && (
         <div
@@ -339,7 +378,7 @@ export default function VideoPlayer({ video, onEnded }) {
       {/* 2. Loading State while resolving stream/VAST */}
       {isLoadingAd && (
         <div className="absolute inset-0 z-30 bg-black/85 backdrop-blur-sm flex flex-col items-center justify-center gap-3">
-          <div className="w-10 h-10 border-3 border-rose-500 border-t-transparent rounded-full animate-spin" />
+          <div className="w-10 h-10 border-[3px] border-rose-500 border-t-transparent rounded-full animate-spin" />
           <span className="text-xs font-semibold text-slate-300 tracking-wide">Starting video stream...</span>
         </div>
       )}
@@ -485,9 +524,10 @@ export default function VideoPlayer({ video, onEnded }) {
               </p>
               <div className="flex items-center gap-2 pt-2">
                 <button
-                  onClick={() => {
+                  onClick={async () => {
                     setPlaybackError(false);
                     setDirectStreamUrl('');
+                    await triggerStreamResolve();
                     setIsPlaying(true);
                   }}
                   className="px-4 py-2 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition-all shadow active:scale-95 cursor-pointer"

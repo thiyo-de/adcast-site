@@ -119,7 +119,7 @@ export default function Pagination({
                 className={`min-w-[40px] h-10 px-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center border ${
                   isCurrent
                     ? 'bg-gradient-to-r from-rose-500 to-pink-600 text-white font-extrabold border-rose-400/40 shadow-md shadow-rose-500/25'
-                    : 'bg-slate-900/80 border-slate-700/60 text-slate-300 hover:text-white hover:bg-slate-800 active:scale-95 shadow-sm'
+                    : 'bg-white/90 dark:bg-slate-900/80 border-slate-200 dark:border-slate-700/60 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 shadow-sm'
                 }`}
               >
                 {p}
@@ -132,7 +132,7 @@ export default function Pagination({
             <span
               aria-disabled="true"
               aria-label="Next page"
-              className="w-10 h-10 rounded-xl text-xs font-bold flex items-center justify-center border bg-slate-900/80 border-slate-700/60 text-slate-300 opacity-30 pointer-events-none shadow-sm"
+              className="w-10 h-10 rounded-xl text-xs font-bold flex items-center justify-center border bg-white/90 dark:bg-slate-900/80 border-slate-200 dark:border-slate-700/60 text-slate-400 dark:text-slate-300 opacity-30 pointer-events-none shadow-sm"
             >
               <i className="ri-arrow-right-s-line text-lg"></i>
             </span>
@@ -141,7 +141,7 @@ export default function Pagination({
               href={getPageHref(currentPage + 1)}
               onClick={(e) => handleLinkClick(e, currentPage + 1)}
               aria-label="Next page"
-              className="w-10 h-10 rounded-xl text-xs font-bold transition-all flex items-center justify-center border bg-slate-900/80 border-slate-700/60 text-slate-300 hover:text-white hover:bg-slate-800 active:scale-95 shadow-sm"
+              className="w-10 h-10 rounded-xl text-xs font-bold transition-all flex items-center justify-center border bg-white/90 dark:bg-slate-900/80 border-slate-200 dark:border-slate-700/60 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 shadow-sm"
             >
               <i className="ri-arrow-right-s-line text-lg"></i>
             </a>
@@ -149,9 +149,9 @@ export default function Pagination({
         </div>
 
         {/* Mobile Page Indicator */}
-        <span className="text-[11px] font-medium text-slate-400 tabular-nums select-none pt-0.5">
-          Page <span className="font-bold text-slate-200">{currentPage}</span> of{' '}
-          <span className="font-bold text-slate-200">{totalPages}</span>
+        <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums select-none pt-0.5">
+          Page <span className="font-bold text-slate-900 dark:text-slate-200">{currentPage}</span> of{' '}
+          <span className="font-bold text-slate-900 dark:text-slate-200">{totalPages}</span>
         </span>
       </div>
 
@@ -162,7 +162,7 @@ export default function Pagination({
           <span
             aria-disabled="true"
             aria-label="Previous page"
-            className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1 border bg-slate-900/60 dark:bg-slate-900/80 border-slate-700/60 dark:border-slate-800 text-slate-300 dark:text-slate-200 opacity-30 pointer-events-none shadow-sm"
+            className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1 border bg-white/90 dark:bg-slate-900/80 border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-200 opacity-35 pointer-events-none shadow-sm"
           >
             <i className="ri-arrow-left-s-line text-base"></i>
             <span>Previous</span>
@@ -172,7 +172,7 @@ export default function Pagination({
             href={getPageHref(currentPage - 1)}
             onClick={(e) => handleLinkClick(e, currentPage - 1)}
             aria-label="Previous page"
-            className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1 border bg-slate-900/60 dark:bg-slate-900/80 border-slate-700/60 dark:border-slate-800 text-slate-300 dark:text-slate-200 hover:text-white hover:bg-slate-800 hover:border-slate-600 active:scale-95 shadow-sm"
+            className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1 border bg-white/90 dark:bg-slate-900/80 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 hover:border-slate-300 dark:hover:border-slate-600 active:scale-95 shadow-sm"
           >
             <i className="ri-arrow-left-s-line text-base"></i>
             <span>Previous</span>
@@ -202,8 +202,8 @@ export default function Pagination({
               aria-label={`Page ${p}`}
               className={`min-h-[44px] min-w-[44px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all flex items-center justify-center border ${
                 isCurrent
-                  ? 'bg-rose-500/15 border-rose-500/40 text-rose-400 font-bold shadow-sm'
-                  : 'bg-slate-900/60 dark:bg-slate-900/80 border-slate-700/60 dark:border-slate-800 text-slate-300 dark:text-slate-300 hover:text-white hover:bg-slate-800 hover:border-slate-600 active:scale-95 shadow-sm'
+                  ? 'bg-rose-500/15 border-rose-500/40 text-rose-600 dark:text-rose-400 font-bold shadow-sm'
+                  : 'bg-white/90 dark:bg-slate-900/80 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 hover:border-slate-300 dark:hover:border-slate-600 active:scale-95 shadow-sm'
               }`}
             >
               {p}
@@ -216,7 +216,7 @@ export default function Pagination({
           <span
             aria-disabled="true"
             aria-label="Next page"
-            className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1 border bg-slate-900/60 dark:bg-slate-900/80 border-slate-700/60 dark:border-slate-800 text-slate-300 dark:text-slate-200 opacity-30 pointer-events-none shadow-sm"
+            className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1 border bg-white/90 dark:bg-slate-900/80 border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-200 opacity-35 pointer-events-none shadow-sm"
           >
             <span>Next</span>
             <i className="ri-arrow-right-s-line text-base"></i>
@@ -226,7 +226,7 @@ export default function Pagination({
             href={getPageHref(currentPage + 1)}
             onClick={(e) => handleLinkClick(e, currentPage + 1)}
             aria-label="Next page"
-            className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1 border bg-slate-900/60 dark:bg-slate-900/80 border-slate-700/60 dark:border-slate-800 text-slate-300 dark:text-slate-200 hover:text-white hover:bg-slate-800 hover:border-slate-600 active:scale-95 shadow-sm"
+            className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1 border bg-white/90 dark:bg-slate-900/80 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 hover:border-slate-300 dark:hover:border-slate-600 active:scale-95 shadow-sm"
           >
             <span>Next</span>
             <i className="ri-arrow-right-s-line text-base"></i>
@@ -236,9 +236,9 @@ export default function Pagination({
 
       {/* Desktop Range Metric: e.g. 41–60 of 346 */}
       {totalItems > 0 && (
-        <p className="hidden sm:block text-xs font-medium text-slate-400 tabular-nums tracking-wide text-center pt-1">
-          <span className="font-bold text-slate-200">{startItem}&ndash;{endItem}</span> of{' '}
-          <span className="font-bold text-slate-200">{totalItems}</span>
+        <p className="hidden sm:block text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums tracking-wide text-center pt-1">
+          <span className="font-bold text-slate-900 dark:text-slate-200">{startItem}&ndash;{endItem}</span> of{' '}
+          <span className="font-bold text-slate-900 dark:text-slate-200">{totalItems}</span>
         </p>
       )}
     </nav>

@@ -100,8 +100,8 @@ function randomBetween(min, max) {
  * Automated 4-Category Classifier for Incoming Video Streams
  */
 export function classifyAdultCategory(title = '', tags = [], fallback = 'Indian Leaks') {
-  if (fallback === 'Indian Leaks') {
-    return 'Indian Leaks';
+  if (fallback === 'Indian Leaks' || fallback === 'Movies') {
+    return fallback;
   }
   const text = `${title} ${(tags || []).join(' ')}`.toLowerCase();
 
@@ -131,7 +131,7 @@ export function classifyAdultCategory(title = '', tags = [], fallback = 'Indian 
   }
 
   // 4. Default / Creator Leaks
-  return fallback && ['Trending', 'Indian Leaks', 'Creator Leaks', 'Amateur', 'Hardcore'].includes(fallback)
+  return fallback && ['Trending', 'Movies', 'Indian Leaks', 'Creator Leaks', 'Amateur', 'Hardcore'].includes(fallback)
     ? fallback
     : 'Creator Leaks';
 }

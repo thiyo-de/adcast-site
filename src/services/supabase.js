@@ -1,6 +1,77 @@
 import { createClient } from '@supabase/supabase-js';
 import { store, isPlaceholderAdCode, isValidAffiliateCampaign } from './store.js';
-import { computeCategoryCounts } from '../constants/categories.js';
+import {
+  computeCategoryCounts,
+  resolveCatalogSelection
+} from '../constants/categories.js';
+import { extractVideoIdFromParam } from '../utils/seo.js';
+
+const FRESH_MIX_WINDOW_HOURS = 48;
+const FRESH_MIX_MIN_POOL = 24;
+const FRESH_MIX_FETCH_CAP = 120;
+
+function toTimestampMs(iso) {
+  const ms = iso ? Date.parse(iso) : 0;
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+/**
+ * Interleave uploads across distinct video sources strictly within the newest time window (default 48h)
+ * so Page 1 stays fresh AND source-diverse without pulling week-old category fillers forward.
+ */
+export function mixFreshSourceWindow(videos = [], options = {}) {
+  const {
+    windowHours = FRESH_MIX_WINDOW_HOURS,
+    minFreshMix = FRESH_MIX_MIN_POOL,
+    nowMs = Date.now()
+  } = options;
+
+  if (!Array.isArray(videos) || videos.length <= 1) {
+    return Array.isArray(videos) ? [...videos] : [];
+  }
+
+  const chronological = [...videos].sort((a, b) => toTimestampMs(b?.created_at) - toTimestampMs(a?.created_at));
+  const cutoffMs = nowMs - Math.max(1, windowHours) * 60 * 60 * 1000;
+
+  let freshCount = 0;
+  while (freshCount < chronological.length && toTimestampMs(chronological[freshCount]?.created_at) >= cutoffMs) {
+    freshCount++;
+  }
+  if (freshCount < Math.min(minFreshMix, chronological.length)) {
+    freshCount = Math.min(minFreshMix, chronological.length);
+  }
+
+  const freshSlice = chronological.slice(0, freshCount);
+  const olderSlice = chronological.slice(freshCount);
+
+  const sourceBuckets = new Map();
+  for (const item of freshSlice) {
+    const key = item?.source_id || item?.source_name || item?.category || '__default__';
+    if (!sourceBuckets.has(key)) sourceBuckets.set(key, []);
+    sourceBuckets.get(key).push(item);
+  }
+
+  const orderedBuckets = Array.from(sourceBuckets.values());
+  const mixedFresh = [];
+  const maxBucketLen = orderedBuckets.reduce((max, bucket) => Math.max(max, bucket.length), 0);
+
+  for (let round = 0; round < maxBucketLen; round++) {
+    for (const bucket of orderedBuckets) {
+      if (bucket[round]) {
+        mixedFresh.push(bucket[round]);
+      }
+    }
+  }
+
+  return [...mixedFresh, ...olderSlice];
+}
+
+function buildSearchFilterTerms(rawQuery) {
+  const q = String(rawQuery || '').trim().toLowerCase();
+  if (!q) return [];
+  const clean = q.replace(/[%(),{}"']/g, '').trim();
+  return clean ? [clean] : [];
+}
 
 const DEFAULT_SUPABASE_URL = 'https://hrvlgnnetoexdbaaebfo.supabase.co';
 const DEFAULT_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imhydmxnbm5ldG9leGRiYWFlYmZvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ0NzMyMTMsImV4cCI6MjExMDA0OTIxM30.ZtBow6MB1bE4eusuSAjuHredn3FaL6y4dkoWnkK3zhM';
@@ -115,42 +186,54 @@ export const api = {
   },
 
   async getVideosPage({ page = 1, pageSize = 20, category = 'All', search = '', sort = 'newest' } = {}) {
+    const resolved = resolveCatalogSelection(category, search, sort);
+    const activeCategory = resolved.category;
+    const activeSearch = (resolved.search || '').trim();
+    const activeSort = resolved.sort || 'newest';
+
     const supabase = getSupabaseClient();
     if (!supabase) {
-      return this.getLocalVideosPage({ page, pageSize, category, search, sort });
+      return this.getLocalVideosPage({ page, pageSize, category: activeCategory, search: activeSearch, sort: activeSort });
     }
 
     try {
       const from = (page - 1) * pageSize;
       const to = from + pageSize - 1;
-      const q = (search || '').trim();
-      const isDefaultAllFeed = (!category || category === 'All') && !q && (!sort || sort === 'newest');
-      const hideMoviesOnHomeFeed = (!category || category === 'All') && !q;
-      const targetTable = isDefaultAllFeed ? 'view_interleaved_videos' : 'videos';
+      const isDefaultAllFeed = (!activeCategory || activeCategory === 'All') && !activeSearch && activeSort === 'newest';
+      const hideMoviesOnHomeFeed = (!activeCategory || activeCategory === 'All') && !activeSearch;
+      const shouldMixFreshWindow = isDefaultAllFeed && to < FRESH_MIX_FETCH_CAP;
 
       let query = supabase
-        .from(targetTable)
+        .from('videos')
         .select('*', { count: 'exact' })
         .or('is_active.eq.true,is_active.is.null')
         .or('publication_state.eq.published,publication_state.is.null')
-        .range(from, to);
+        .range(shouldMixFreshWindow ? 0 : from, shouldMixFreshWindow ? FRESH_MIX_FETCH_CAP - 1 : to);
 
-      if (category && category !== 'All') {
-        query = query.eq('category', category);
+      if (activeCategory && activeCategory !== 'All') {
+        query = query.eq('category', activeCategory);
       } else if (hideMoviesOnHomeFeed) {
         query = query.neq('category', 'Movies');
       }
 
-      if (q) {
-        query = query.or(`title.ilike.%${q}%,category.ilike.%${q}%`);
+      if (activeSearch) {
+        const terms = buildSearchFilterTerms(activeSearch);
+        const orClauses = [];
+        for (const term of terms) {
+          orClauses.push(`title.ilike.%${term}%`, `category.ilike.%${term}%`);
+          if (!/\s/.test(term) && /^[a-z0-9_-]+$/i.test(term)) {
+            orClauses.push(`tags.cs.{${term}}`);
+          }
+        }
+        if (orClauses.length > 0) {
+          query = query.or(orClauses.join(','));
+        }
       }
 
       if (isDefaultAllFeed) {
-        query = query
-          .order('round_num', { ascending: true })
-          .order('created_at', { ascending: false });
+        query = query.order('created_at', { ascending: false });
       } else {
-        switch (sort) {
+        switch (activeSort) {
           case 'views':
           case 'trending':
             query = query.order('views', { ascending: false });
@@ -167,36 +250,15 @@ export const api = {
 
       const { data, count, error } = await query;
       if (error) {
-        // If query on interleaved view failed, retry fallback directly on videos table
-        if (isDefaultAllFeed) {
-          try {
-            const fallbackRes = await supabase
-              .from('videos')
-              .select('*', { count: 'exact' })
-              .or('is_active.eq.true,is_active.is.null')
-              .or('publication_state.eq.published,publication_state.is.null')
-              .neq('category', 'Movies')
-              .range(from, to)
-              .order('created_at', { ascending: false });
-            if (!fallbackRes.error && fallbackRes.data) {
-              const total = typeof fallbackRes.count === 'number' ? fallbackRes.count : fallbackRes.data.length;
-              return {
-                items: fallbackRes.data,
-                total,
-                page,
-                pageSize,
-                hasMore: total > to + 1
-              };
-            }
-          } catch {}
-        }
         console.warn('Supabase getVideosPage failed, falling back to local store:', error);
-        return this.getLocalVideosPage({ page, pageSize, category, search, sort });
+        return this.getLocalVideosPage({ page, pageSize, category: activeCategory, search: activeSearch, sort: activeSort });
       }
 
-      const total = typeof count === 'number' ? count : (data ? data.length : 0);
+      const rawRows = Array.isArray(data) ? data : [];
+      const items = shouldMixFreshWindow ? mixFreshSourceWindow(rawRows).slice(from, to + 1) : rawRows;
+      const total = typeof count === 'number' ? count : rawRows.length;
       return {
-        items: data || [],
+        items,
         total,
         page,
         pageSize,
@@ -204,50 +266,40 @@ export const api = {
       };
     } catch (err) {
       console.warn('Supabase getVideosPage error, falling back to local store:', err);
-      return this.getLocalVideosPage({ page, pageSize, category, search, sort });
+      return this.getLocalVideosPage({ page, pageSize, category: activeCategory, search: activeSearch, sort: activeSort });
     }
   },
 
   getLocalVideosPage({ page = 1, pageSize = 20, category = 'All', search = '', sort = 'newest' } = {}) {
+    const resolved = resolveCatalogSelection(category, search, sort);
+    const activeCategory = resolved.category;
+    const activeSearch = (resolved.search || '').trim().toLowerCase();
+    const activeSort = resolved.sort || 'newest';
+
     let pool = store.getVideos() || [];
-    const q = (search || '').trim().toLowerCase();
-    if (category && category !== 'All') {
-      pool = pool.filter((v) => v.category === category);
-    } else if (!q) {
+    if (activeCategory && activeCategory !== 'All') {
+      pool = pool.filter((v) => v.category === activeCategory);
+    } else if (!activeSearch) {
       pool = pool.filter((v) => v.category !== 'Movies');
     }
-    if (q) {
-      pool = pool.filter(
-        (v) =>
-          (v.title && v.title.toLowerCase().includes(q)) ||
-          (v.category && v.category.toLowerCase().includes(q))
-      );
+
+    if (activeSearch) {
+      const terms = buildSearchFilterTerms(activeSearch);
+      pool = pool.filter((v) => {
+        const titleLower = (v.title || '').toLowerCase();
+        const catLower = (v.category || '').toLowerCase();
+        const tagsLower = Array.isArray(v.tags) ? v.tags.map((t) => String(t).toLowerCase()) : [];
+        return terms.some(
+          (term) => titleLower.includes(term) || catLower.includes(term) || tagsLower.some((t) => t.includes(term))
+        );
+      });
     }
 
-    const isDefaultAllFeed = (!category || category === 'All') && !q && (!sort || sort === 'newest');
+    const isDefaultAllFeed = (!activeCategory || activeCategory === 'All') && !activeSearch && activeSort === 'newest';
     if (isDefaultAllFeed && pool.length > 0) {
-      const catGroups = {};
-      pool.forEach((v) => {
-        const c = v.category || 'General';
-        if (!catGroups[c]) catGroups[c] = [];
-        catGroups[c].push(v);
-      });
-      Object.keys(catGroups).forEach((c) => {
-        catGroups[c].sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
-      });
-      const interleaved = [];
-      const catKeys = Object.keys(catGroups);
-      const maxLen = catKeys.length > 0 ? Math.max(...catKeys.map((c) => catGroups[c].length)) : 0;
-      for (let i = 0; i < maxLen; i++) {
-        for (const c of catKeys) {
-          if (catGroups[c][i]) {
-            interleaved.push(catGroups[c][i]);
-          }
-        }
-      }
-      pool = interleaved;
+      pool = mixFreshSourceWindow(pool);
     } else {
-      switch (sort) {
+      switch (activeSort) {
         case 'views':
         case 'trending':
           pool.sort((a, b) => (b.views || 0) - (a.views || 0));
@@ -257,7 +309,7 @@ export const api = {
           break;
         case 'newest':
         default:
-          pool.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
+          pool.sort((a, b) => toTimestampMs(b.created_at) - toTimestampMs(a.created_at));
           break;
       }
     }
@@ -274,65 +326,101 @@ export const api = {
     };
   },
 
-  async getRelatedVideos(category, excludeId = null, limit = 12) {
-    const isMoviesContext = category === 'Movies';
+  async getRelatedVideos(contextOrCategory, excludeId = null, limit = 12, options = {}) {
+    const contextObj = contextOrCategory && typeof contextOrCategory === 'object' ? contextOrCategory : null;
+    const activeCategory = contextObj ? contextObj.category : contextOrCategory;
+    const mode = options?.mode || 'smart';
+    const rawTags = contextObj?.tags || options?.tags || [];
+    const cleanTags = Array.from(
+      new Set(
+        (Array.isArray(rawTags) ? rawTags : [])
+          .map((t) => String(t || '').trim().toLowerCase())
+          .filter((t) => t && !['leak', 'leaks', 'hot', 'video', 'porno', 'gratis'].includes(t))
+      )
+    ).slice(0, 6);
+
+    const isMoviesContext = activeCategory === 'Movies';
     const supabase = getSupabaseClient();
     if (!supabase) {
       const pool = store.getVideos() || [];
+      if (contextObj) {
+        return store.getRelatedVideos(contextObj, mode, limit, pool);
+      }
       return pool
-        .filter((v) =>
-          (!excludeId || v.id !== excludeId) &&
-          (isMoviesContext ? v.category === 'Movies' : v.category !== 'Movies') &&
-          (!category || category === 'All' || v.category === category)
-        )
+        .filter((v) => (!excludeId || v.id !== excludeId) && (isMoviesContext ? v.category === 'Movies' : v.category !== 'Movies'))
         .slice(0, limit);
     }
+
     try {
-      let query = supabase
-        .from('videos')
-        .select('*')
-        .or('is_active.eq.true,is_active.is.null')
-        .or('publication_state.eq.published,publication_state.is.null')
-        .limit(limit);
+      const buildBase = () => {
+        let q = supabase
+          .from('videos')
+          .select('*')
+          .or('is_active.eq.true,is_active.is.null')
+          .or('publication_state.eq.published,publication_state.is.null');
+        q = isMoviesContext ? q.eq('category', 'Movies') : q.neq('category', 'Movies');
+        if (excludeId) q = q.neq('id', excludeId);
+        return q;
+      };
 
-      if (category && category !== 'All') {
-        query = query.eq('category', category);
-      } else {
-        query = query.neq('category', 'Movies');
-      }
-      if (excludeId) {
-        query = query.neq('id', excludeId);
-      }
-      query = query.order('views', { ascending: false });
+      if (mode === 'newest') {
+        const { data } = await buildBase().order('created_at', { ascending: false }).limit(limit);
+        if (data && data.length > 0) return data;
+      } else if (mode === 'views') {
+        const { data } = await buildBase().order('views', { ascending: false }).limit(limit);
+        if (data && data.length > 0) return data;
+      } else if (mode === 'category' && activeCategory && activeCategory !== 'All') {
+        const { data: catMatches } = await buildBase()
+          .eq('category', activeCategory)
+          .order('created_at', { ascending: false })
+          .limit(limit);
 
-      const { data, error } = await query;
-      if (error || !data || data.length === 0) {
-        // If the specific category is sparse, query other authentic published videos from Supabase
-        if (category && category !== 'All') {
-          let fallbackQuery = supabase
-            .from('videos')
-            .select('*')
-            .or('is_active.eq.true,is_active.is.null')
-            .or('publication_state.eq.published,publication_state.is.null')
-            .order('views', { ascending: false })
-            .limit(limit);
-          if (!isMoviesContext) fallbackQuery = fallbackQuery.neq('category', 'Movies');
-          if (excludeId) fallbackQuery = fallbackQuery.neq('id', excludeId);
-          const { data: generalData } = await fallbackQuery;
-          if (generalData && generalData.length > 0) return generalData;
+        const items = Array.isArray(catMatches) ? [...catMatches] : [];
+        if (items.length < limit) {
+          const { data: fill } = await buildBase().order('views', { ascending: false }).limit(limit);
+          const seen = new Set(items.map((v) => v.id));
+          for (const row of fill || []) {
+            if (!seen.has(row.id)) {
+              items.push(row);
+              seen.add(row.id);
+              if (items.length >= limit) break;
+            }
+          }
         }
+        if (items.length > 0) return items;
+      } else if (!isMoviesContext && cleanTags.length > 0 && (mode === 'tags' || mode === 'smart')) {
+        const { data: tagMatches } = await buildBase()
+          .overlaps('tags', cleanTags)
+          .order('created_at', { ascending: false })
+          .limit(limit);
 
-        const pool = store.getVideos() || [];
-        return pool
-          .filter((v) => (!excludeId || v.id !== excludeId) && (isMoviesContext || v.category !== 'Movies'))
-          .slice(0, limit);
+        const items = Array.isArray(tagMatches) ? [...tagMatches] : [];
+        if (items.length < limit) {
+          const { data: fill } = await buildBase().order('views', { ascending: false }).limit(limit);
+          const seen = new Set(items.map((v) => v.id));
+          for (const row of fill || []) {
+            if (!seen.has(row.id)) {
+              items.push(row);
+              seen.add(row.id);
+              if (items.length >= limit) break;
+            }
+          }
+        }
+        if (items.length > 0) return items;
+      } else {
+        const { data } = await buildBase().order('views', { ascending: false }).limit(limit);
+        if (data && data.length > 0) return data;
       }
-      return data;
+
+      const pool = store.getVideos() || [];
+      return contextObj
+        ? store.getRelatedVideos(contextObj, mode, limit, pool)
+        : pool.filter((v) => (!excludeId || v.id !== excludeId) && (isMoviesContext ? v.category === 'Movies' : v.category !== 'Movies')).slice(0, limit);
     } catch {
       const pool = store.getVideos() || [];
-      return pool
-        .filter((v) => (!excludeId || v.id !== excludeId) && (isMoviesContext || v.category !== 'Movies'))
-        .slice(0, limit);
+      return contextObj
+        ? store.getRelatedVideos(contextObj, mode, limit, pool)
+        : pool.filter((v) => (!excludeId || v.id !== excludeId) && (isMoviesContext ? v.category === 'Movies' : v.category !== 'Movies')).slice(0, limit);
     }
   },
 
@@ -341,10 +429,11 @@ export const api = {
     if (!supabase) {
       return computeCategoryCounts(store.getVideos());
     }
+
     try {
       const { data, error } = await supabase
         .from('videos')
-        .select('category, views, rating, tags')
+        .select('category')
         .or('is_active.eq.true,is_active.is.null')
         .or('publication_state.eq.published,publication_state.is.null');
 
@@ -495,21 +584,66 @@ export const api = {
 
   async restoreVideo(id) {
     const supabase = getSupabaseClient();
+    if (!supabase) return true;
+    const { error } = await supabase
+      .from('videos')
+      .update({
+        is_active: true,
+        health_state: 'healthy',
+        dead_reason: null,
+        first_failed_at: null
+      })
+      .eq('id', id);
+    if (error) {
+      console.error('Error restoring video:', error);
+      throw error;
+    }
+    return true;
+  },
+
+  async getVideosByIds(ids = []) {
+    const cleanIds = Array.from(new Set((Array.isArray(ids) ? ids : []).map((x) => String(x || '').trim()).filter(Boolean)));
+    if (cleanIds.length === 0) return [];
+
+    const localMap = new Map(store.getVideos().map((v) => [String(v.id), v]));
+    const supabase = getSupabaseClient();
     if (supabase) {
       try {
-        await supabase
+        const { data, error } = await supabase
           .from('videos')
-          .update({
-            is_active: true,
-            health_state: 'healthy',
-            dead_reason: null,
-            first_failed_at: null
-          })
-          .eq('id', id);
+          .select('*')
+          .in('id', cleanIds)
+          .or('is_active.eq.true,is_active.is.null')
+          .or('publication_state.eq.published,publication_state.is.null');
+        if (!error && Array.isArray(data)) {
+          data.forEach((row) => localMap.set(String(row.id), row));
+        }
       } catch (err) {
-        console.error('Error restoring video:', err);
+        console.warn('Error hydrating saved videos by IDs:', err);
       }
     }
+
+    return cleanIds.map((id) => localMap.get(id)).filter(Boolean);
+  },
+
+  async toggleVideoLike(videoId, currentlyLiked = false, fallbackLikes = 0) {
+    const localRes = store.toggleLike(videoId, fallbackLikes);
+    const supabase = getSupabaseClient();
+    if (supabase && videoId) {
+      try {
+        const delta = currentlyLiked ? -1 : 1;
+        const { data, error } = await supabase.rpc('increment_video_likes', {
+          p_video_id: videoId,
+          p_delta: delta
+        });
+        if (!error && typeof data === 'number') {
+          return { ...localRes, totalLikes: data };
+        }
+      } catch (err) {
+        console.warn('Cloud like persistence notice:', err);
+      }
+    }
+    return localRes;
   },
 
   async getPendingVideos() {
@@ -530,24 +664,24 @@ export const api = {
 
   async approveVideo(id) {
     const supabase = getSupabaseClient();
-    if (supabase) {
-      try {
-        await supabase.rpc('approve_video', { p_video_id: id });
-      } catch (rpcErr) {
-        await supabase.from('videos').update({ publication_state: 'published' }).eq('id', id);
-      }
+    if (!supabase) return true;
+    const { error: rpcError } = await supabase.rpc('approve_video', { p_video_id: id });
+    if (rpcError) {
+      const { error: updError } = await supabase.from('videos').update({ publication_state: 'published' }).eq('id', id);
+      if (updError) throw updError;
     }
+    return true;
   },
 
   async rejectVideo(id) {
     const supabase = getSupabaseClient();
-    if (supabase) {
-      try {
-        await supabase.rpc('reject_video', { p_video_id: id });
-      } catch (rpcErr) {
-        await supabase.from('videos').update({ publication_state: 'rejected', is_active: false }).eq('id', id);
-      }
+    if (!supabase) return true;
+    const { error: rpcError } = await supabase.rpc('reject_video', { p_video_id: id });
+    if (rpcError) {
+      const { error: updError } = await supabase.from('videos').update({ publication_state: 'rejected', is_active: false }).eq('id', id);
+      if (updError) throw updError;
     }
+    return true;
   },
 
   async hardDeleteAllDeadVideos() {
@@ -614,6 +748,7 @@ export const api = {
           network: item.network || existing.network,
           dimensions: item.dimensions || existing.dimensions,
           code: code,
+          adTitle: item.ad_title || existing.adTitle,
           format: item.format || existing.format,
           targetUrl: item.target_url || existing.targetUrl,
           vastUrl: item.vast_url || existing.vastUrl,
@@ -641,6 +776,7 @@ export const api = {
           network: fullSlot.network || 'Custom',
           dimensions: fullSlot.dimensions || 'Custom',
           code: fullSlot.code !== undefined ? fullSlot.code : null,
+          ad_title: fullSlot.adTitle || null,
           format: fullSlot.format || 'banner',
           target_url: fullSlot.targetUrl || null,
           vast_url: fullSlot.vastUrl || null,
@@ -660,7 +796,7 @@ export const api = {
         throw err;
       }
     }
-    return store.updateAdSlot(slotId, fields);
+    return store.updateAdSlot(slotId, fullSlot);
   },
 
   async updateAffiliateFallbacks(fields) {
@@ -676,20 +812,19 @@ export const api = {
 
     const supabase = getSupabaseClient();
     if (supabase) {
-      try {
-        await supabase.from('ad_settings').upsert({
-          slot_id: 'affiliate_fallbacks',
-          name: 'Affiliate Fallback Campaigns',
-          network: 'Direct / Internal',
-          dimensions: 'Flexible',
-          format: 'affiliate',
-          code: JSON.stringify(updated.affiliate_fallbacks),
-          is_active: updated.affiliate_fallbacks.isEnabled !== false,
-          updated_at: new Date().toISOString()
-        });
-      } catch (err) {
-        console.error('Failed to sync affiliate fallbacks to Supabase:', err);
-        throw err;
+      const { error } = await supabase.from('ad_settings').upsert({
+        slot_id: 'affiliate_fallbacks',
+        name: 'Affiliate Fallback Campaigns',
+        network: 'Direct / Internal',
+        dimensions: 'Flexible',
+        format: 'affiliate',
+        code: JSON.stringify(updated.affiliate_fallbacks),
+        is_active: updated.affiliate_fallbacks.isEnabled !== false,
+        updated_at: new Date().toISOString()
+      });
+      if (error) {
+        console.error('Failed to sync affiliate fallbacks to Supabase:', error);
+        throw error;
       }
     }
     return updated;
@@ -724,16 +859,15 @@ export const api = {
   },
 
   async submitTakedown(req) {
-    const local = store.submitDMCARequest(req);
     const supabase = getSupabaseClient();
     if (supabase) {
-      try {
-        await supabase.from('takedown_requests').insert([req]);
-      } catch (err) {
-        console.error('Supabase submit takedown error:', err);
+      const { error } = await supabase.from('takedown_requests').insert([req]);
+      if (error) {
+        console.error('Supabase submit takedown error:', error);
+        throw new Error(error.message || 'Unable to submit takedown request.');
       }
     }
-    return local;
+    return store.submitDMCARequest(req);
   },
 
   async getDMCARequests() {
@@ -753,15 +887,16 @@ export const api = {
   },
 
   async resolveDMCARequest(id, action = 'takedown_and_suppress') {
-    store.resolveDMCARequest(id);
     const supabase = getSupabaseClient();
     if (supabase) {
       try {
-        const { data: req } = await supabase
+        const { data: req, error: fetchReqErr } = await supabase
           .from('takedown_requests')
           .select('*')
           .eq('id', id)
           .single();
+
+        if (fetchReqErr) throw fetchReqErr;
 
         if (req && req.video_url && action === 'takedown_and_suppress') {
           const rawUrl = req.video_url.trim();
@@ -776,38 +911,53 @@ export const api = {
           if (exactMatch) {
             videoToTakedown = exactMatch;
           } else {
-            const uuidMatch = rawUrl.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
-            if (uuidMatch) {
+            let candidateId = '';
+            try {
+              const parsed = new URL(rawUrl, 'https://hornyleaks.site');
+              if (parsed.pathname.startsWith('/watch/')) {
+                candidateId = extractVideoIdFromParam(parsed.pathname.replace('/watch/', '').split('/')[0]);
+              } else {
+                candidateId = extractVideoIdFromParam(parsed.searchParams.get('id') || parsed.searchParams.get('v') || parsed.searchParams.get('video') || '');
+              }
+            } catch {}
+            if (!candidateId) {
+              const uuidMatch = rawUrl.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+              if (uuidMatch) candidateId = uuidMatch[0];
+            }
+            if (candidateId) {
               const { data: idMatch } = await supabase
                 .from('videos')
                 .select('id, embed_url')
-                .eq('id', uuidMatch[0])
+                .eq('id', candidateId)
                 .maybeSingle();
               if (idMatch) videoToTakedown = idMatch;
             }
           }
 
           if (videoToTakedown) {
-            await supabase
+            const { error: deactivateErr } = await supabase
               .from('videos')
               .update({ publication_state: 'rejected', is_active: false })
               .eq('id', videoToTakedown.id);
+            if (deactivateErr) throw deactivateErr;
 
-            await supabase
+            const { error: suppressErr } = await supabase
               .from('suppressed_videos')
               .upsert({
                 embed_url: videoToTakedown.embed_url,
                 reason: 'dmca_takedown',
                 suppressed_by: 'admin_dmca_resolution'
               }, { onConflict: 'embed_url' });
+            if (suppressErr) throw suppressErr;
           } else if (rawUrl.startsWith('http')) {
-            await supabase
+            const { error: suppressUrlErr } = await supabase
               .from('suppressed_videos')
               .upsert({
                 embed_url: rawUrl,
                 reason: 'dmca_takedown',
                 suppressed_by: 'admin_dmca_resolution'
               }, { onConflict: 'embed_url' });
+            if (suppressUrlErr) throw suppressUrlErr;
           }
         }
 
@@ -822,6 +972,7 @@ export const api = {
         throw err;
       }
     }
+    store.resolveDMCARequest(id);
   },
 
   // Crawler Sources Management
@@ -1069,7 +1220,7 @@ export const api = {
     try {
       const { data, error } = await supabase
         .from('videos')
-        .select('id, title, category, source_name, embed_url, created_at, health_state')
+        .select('id, title, category, source_id, embed_url, created_at, health_state')
         .gte('created_at', sinceIso)
         .order('created_at', { ascending: false })
         .limit(limit);

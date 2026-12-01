@@ -2,9 +2,12 @@ import {
   SITE_NAME,
   SITE_ORIGIN,
   BOT_NAV_CATEGORIES,
+  CATEGORY_SEO_MAP,
   getCatalogSeoMeta,
   buildWebsiteJsonLd
 } from '../../src/constants/seoCopy.js';
+import { resolveCatalogSelection } from '../../src/constants/categories.js';
+import { buildCategoryUrl } from '../../src/utils/seo.js';
 
 const FALLBACK_SUPABASE_URL = 'https://hrvlgnnetoexdbaaebfo.supabase.co';
 const FALLBACK_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imhydmxnbm5ldG9leGRiYWFlYmZvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ0NzMyMTMsImV4cCI6MjExMDA0OTIxM30.ZtBow6MB1bE4eusuSAjuHredn3FaL6y4dkoWnkK3zhM';
@@ -116,7 +119,11 @@ export function renderWatchBotHtml(video, origin = SITE_ORIGIN) {
   const description = `${video.title} - Watch in ${quality} in the ${category} collection on HornyLeaks. Rated ${video.rating || 98}% with ${(video.views || 0).toLocaleString()} views.`;
   const imageUrl = /^https?:\/\//i.test(video.thumbnail_url || '') ? video.thumbnail_url.trim() : `${cleanOrigin}/icon.png`;
   const tags = Array.isArray(video.tags) ? video.tags : [];
-  const keywords = Array.from(new Set([...tags, video.title, category, 'trending indian leaks', 'onlyfans leaks', 'fuck leaks video', 'hd video stream', 'watch online', 'hornyleaks'])).filter(Boolean).join(', ');
+  const baseKeywords =
+    category === 'Movies'
+      ? [video.title, 'Movies', ...(CATEGORY_SEO_MAP.Movies?.keywords?.split(',').map((k) => k.trim()) || [])]
+      : [video.title, category, 'trending indian leaks', 'onlyfans leaks', 'fuck leaks video', 'hd video stream', 'watch online', 'hornyleaks'];
+  const keywords = Array.from(new Set([...tags, ...baseKeywords])).filter(Boolean).join(', ');
   const isoDuration = formatIsoDuration(video.duration, video.duration_seconds);
   const directMediaUrl = [video.stream_url, video.embed_url].find((u) => typeof u === 'string' && /\.(mp4|m3u8|webm)(\?.*)?$/i.test(u));
 
@@ -141,6 +148,12 @@ export function renderWatchBotHtml(video, origin = SITE_ORIGIN) {
   if (isoDuration) jsonLd.duration = isoDuration;
 
   const safeJsonLd = JSON.stringify(jsonLd).replace(/</g, '\\u003c');
+  const categoryHref = `${cleanOrigin}${buildCategoryUrl('', category)}`;
+  const playerPreviewHtml = directMediaUrl
+    ? `<video controls preload="metadata" poster="${escapeHtml(imageUrl)}" src="${escapeHtml(directMediaUrl)}"></video>`
+    : /^https?:\/\//i.test(video.embed_url || '')
+      ? `<iframe src="${escapeHtml(video.embed_url)}" title="${escapeHtml(video.title)}" allowfullscreen></iframe>`
+      : '';
 
   return `<!doctype html>
 <html lang="en">
@@ -169,39 +182,104 @@ export function renderWatchBotHtml(video, origin = SITE_ORIGIN) {
   <main>
     <article>
       <h1>${escapeHtml(video.title)}</h1>
+      ${playerPreviewHtml}
       <img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(video.title)}" />
       <p>${escapeHtml(description)}</p>
-      <p>Category: <a href="${escapeHtml(cleanOrigin)}/?category=${encodeURIComponent(category)}">${escapeHtml(category)}</a></p>
+      <p>Category: <a href="${escapeHtml(categoryHref)}">${escapeHtml(category)}</a></p>
       <p><a href="${escapeHtml(cleanOrigin)}/">Browse All Streams on HornyLeaks</a></p>
     </article>
+  </main>
+  <footer>
+    <a href="${escapeHtml(cleanOrigin)}/dmca">DMCA Removal</a> |
+    <a href="${escapeHtml(cleanOrigin)}/terms">Terms of Service</a> |
+    <a href="${escapeHtml(cleanOrigin)}/privacy">Privacy Policy</a> |
+    <a href="${escapeHtml(cleanOrigin)}/sitemap.xml">Sitemap</a>
+  </footer>
+</body>
+</html>`;
+}
+
+export function renderStaticBotHtml({ route, origin = SITE_ORIGIN }) {
+  const cleanOrigin = origin.replace(/\/+$/, '');
+  const metaMap = {
+    dmca: {
+      title: 'DMCA & Content Removal Policy | HornyLeaks',
+      description: 'Submit formal DMCA intellectual property removal requests for third-party embeds indexed on HornyLeaks.',
+      heading: 'DMCA & Content Removal Policy'
+    },
+    terms: {
+      title: 'Terms of Service | HornyLeaks',
+      description: 'Read the Terms of Service and 18+ age eligibility requirements for using HornyLeaks.',
+      heading: 'Terms of Service'
+    },
+    privacy: {
+      title: 'Privacy Policy | HornyLeaks',
+      description: 'Learn how HornyLeaks handles anonymous browsing, local storage, and third-party advertising partners.',
+      heading: 'Privacy Policy'
+    }
+  };
+  const info = metaMap[route] || metaMap.dmca;
+  const canonicalUrl = `${cleanOrigin}/${route}`;
+  const imageUrl = `${cleanOrigin}/icon.png`;
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapeHtml(info.title)}</title>
+  <meta name="description" content="${escapeHtml(info.description)}" />
+  <meta name="robots" content="index, follow" />
+  <link rel="canonical" href="${escapeHtml(canonicalUrl)}" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="${escapeHtml(SITE_NAME)}" />
+  <meta property="og:title" content="${escapeHtml(info.title)}" />
+  <meta property="og:description" content="${escapeHtml(info.description)}" />
+  <meta property="og:image" content="${escapeHtml(imageUrl)}" />
+  <meta property="og:url" content="${escapeHtml(canonicalUrl)}" />
+</head>
+<body>
+  <main>
+    <h1>${escapeHtml(info.heading)}</h1>
+    <p>${escapeHtml(info.description)}</p>
+    <p><a href="${escapeHtml(cleanOrigin)}/">Return to HornyLeaks</a></p>
   </main>
 </body>
 </html>`;
 }
 
-export function renderCatalogBotHtml({ videos = [], category = 'All', page = 1, origin = SITE_ORIGIN }) {
+export function renderCatalogBotHtml({ videos = [], category = 'All', page = 1, search = '', pageSize = 20, origin = SITE_ORIGIN }) {
   const cleanOrigin = origin.replace(/\/+$/, '');
   const isSpecificCat = category && category !== 'All';
-  const params = new URLSearchParams();
-  if (isSpecificCat) params.set('category', category);
-  if (page > 1) params.set('page', String(page));
-  const queryStr = params.toString();
-  const canonicalUrl = queryStr ? `${cleanOrigin}/?${queryStr}` : `${cleanOrigin}/`;
+  const cleanSearch = String(search || '').trim();
+  const isEmptyExtraPage = page > 1 && (!Array.isArray(videos) || videos.length === 0);
+  const canonicalUrl = buildCategoryUrl(cleanOrigin, isSpecificCat ? category : 'All', page);
 
-  const { title, description, keywords } = getCatalogSeoMeta(isSpecificCat ? category : 'All');
+  const baseMeta = getCatalogSeoMeta(isSpecificCat ? category : 'All');
+  const title = cleanSearch ? `Search "${cleanSearch}" | HornyLeaks` : baseMeta.title;
+  const description = cleanSearch ? `Search results for ${cleanSearch} on HornyLeaks.` : baseMeta.description;
+  const keywords = baseMeta.keywords;
+  const robotsContent = cleanSearch || isEmptyExtraPage ? 'noindex, follow' : 'index, follow';
   const imageUrl = `${cleanOrigin}/icon.png`;
   const safeWebsiteJsonLd = JSON.stringify(buildWebsiteJsonLd(cleanOrigin)).replace(/</g, '\\u003c');
 
   const itemsHtml = (videos || [])
     .map((v) => {
       const href = `${cleanOrigin}${buildWatchPath(v)}`;
-      return `      <li><a href="${escapeHtml(href)}">${escapeHtml(v.title)}</a> (${escapeHtml(v.category || 'Stream')} • ${escapeHtml(v.duration || 'HD')})</li>`;
+      const thumb = /^https?:\/\//i.test(v.thumbnail_url || '') ? v.thumbnail_url.trim() : imageUrl;
+      return `      <li><a href="${escapeHtml(href)}"><img src="${escapeHtml(thumb)}" alt="${escapeHtml(v.title)}" width="320" height="180" /> ${escapeHtml(v.title)}</a> (${escapeHtml(v.category || 'Stream')} • ${escapeHtml(v.duration || 'HD')})</li>`;
     })
     .join('\n');
 
-  const categoriesHtml = BOT_NAV_CATEGORIES
-    .map((cat) => `<a href="${escapeHtml(cleanOrigin)}/?category=${encodeURIComponent(cat)}">${escapeHtml(cat)}</a>`)
-    .join(' | ');
+  const categoriesHtml = [
+    `<a href="${escapeHtml(cleanOrigin)}/">All Videos</a>`,
+    ...BOT_NAV_CATEGORIES.map((cat) => `<a href="${escapeHtml(`${cleanOrigin}${buildCategoryUrl('', cat)}`)}">${escapeHtml(cat)}</a>`)
+  ].join(' | ');
+
+  const hasNextPage = Array.isArray(videos) && videos.length >= pageSize;
+  const nextPageHref = hasNextPage
+    ? `${cleanOrigin}${buildCategoryUrl('', isSpecificCat ? category : 'All', page + 1)}${cleanSearch ? `&search=${encodeURIComponent(cleanSearch)}` : ''}`
+    : '';
 
   return `<!doctype html>
 <html lang="en">
@@ -211,7 +289,7 @@ export function renderCatalogBotHtml({ videos = [], category = 'All', page = 1, 
   <title>${escapeHtml(title)}</title>
   <meta name="description" content="${escapeHtml(description)}" />
   <meta name="keywords" content="${escapeHtml(keywords)}" />
-  <meta name="robots" content="index, follow" />
+  <meta name="robots" content="${robotsContent}" />
   <meta name="rating" content="RTA-5042-1996-1404-40-54-adult" />
   <link rel="canonical" href="${escapeHtml(canonicalUrl)}" />
   <meta property="og:type" content="website" />
@@ -236,8 +314,14 @@ export function renderCatalogBotHtml({ videos = [], category = 'All', page = 1, 
     <ul>
 ${itemsHtml}
     </ul>
-    <p><a href="${escapeHtml(cleanOrigin)}/?page=${page + 1}${isSpecificCat ? `&category=${encodeURIComponent(category)}` : ''}">Next Page</a></p>
+    ${hasNextPage ? `<p><a href="${escapeHtml(nextPageHref)}">Next Page</a></p>` : ''}
   </main>
+  <footer>
+    <a href="${escapeHtml(cleanOrigin)}/dmca">DMCA Removal</a> |
+    <a href="${escapeHtml(cleanOrigin)}/terms">Terms of Service</a> |
+    <a href="${escapeHtml(cleanOrigin)}/privacy">Privacy Policy</a> |
+    <a href="${escapeHtml(cleanOrigin)}/sitemap.xml">Sitemap</a>
+  </footer>
 </body>
 </html>`;
 }
@@ -259,20 +343,27 @@ async function fetchVideoById(videoId) {
   return Array.isArray(rows) && rows[0] ? rows[0] : null;
 }
 
-async function fetchCatalogPage(category = 'All', page = 1) {
+async function fetchCatalogPage(category = 'All', page = 1, { sort = 'newest', search = '' } = {}) {
   const { url, key } = getSupabaseRestConfig();
   const pageSize = 20;
   const offset = (Math.max(1, page) - 1) * pageSize;
-  const catFilter = category && category !== 'All'
-    ? `&category=eq.${encodeURIComponent(category)}`
+  const resolved = resolveCatalogSelection(category, search, sort);
+  const catFilter = resolved.category && resolved.category !== 'All'
+    ? `&category=eq.${encodeURIComponent(resolved.category)}`
     : `&category=neq.Movies`;
+  const cleanSearch = String(resolved.search || '').trim();
+  const searchFilter = cleanSearch
+    ? `&or=(title.ilike.*${encodeURIComponent(cleanSearch)}*,category.ilike.*${encodeURIComponent(cleanSearch)}*)`
+    : '';
+  const orderCol = resolved.sort === 'views' ? 'views.desc' : resolved.sort === 'rating' ? 'rating.desc' : 'created_at.desc';
 
   const endpoint =
     `${url}/rest/v1/videos` +
-    `?select=id,title,category,duration,created_at` +
+    `?select=id,title,thumbnail_url,category,duration,created_at` +
     `&and=(or(is_active.eq.true,is_active.is.null),or(publication_state.eq.published,publication_state.is.null),or(health_state.neq.quarantined,health_state.is.null))` +
     catFilter +
-    `&order=created_at.desc&limit=${pageSize}&offset=${offset}`;
+    searchFilter +
+    `&order=${orderCol}&limit=${pageSize}&offset=${offset}`;
 
   const res = await fetch(endpoint, {
     headers: { apikey: key, Authorization: `Bearer ${key}`, Accept: 'application/json' }
@@ -282,7 +373,18 @@ async function fetchCatalogPage(category = 'All', page = 1) {
   return Array.isArray(rows) ? rows : [];
 }
 
-export default async (request, context) => {
+function buildBotHtmlResponse(html, status = 200) {
+  return new Response(html, {
+    status,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': status === 200 ? 'public, max-age=300, s-maxage=900' : 'no-store',
+      'Vary': 'User-Agent'
+    }
+  });
+}
+
+export async function handleBotSeoRequest(request, context = { next: () => new Response(null, { status: 204 }) }, deps = {}) {
   const url = new URL(request.url);
   const ua = request.headers.get('user-agent') || '';
   const forceBotPreview = url.searchParams.get('preview_bot') === '1';
@@ -292,6 +394,13 @@ export default async (request, context) => {
   }
 
   const origin = (url.hostname === 'localhost' || url.hostname === '127.0.0.1') ? SITE_ORIGIN : url.origin;
+  const fetchVideo = deps.fetchVideoById || fetchVideoById;
+  const fetchCatalog = deps.fetchCatalogPage || fetchCatalogPage;
+
+  if (url.pathname === '/dmca' || url.pathname === '/terms' || url.pathname === '/privacy') {
+    const html = renderStaticBotHtml({ route: url.pathname.slice(1), origin });
+    return buildBotHtmlResponse(html, 200);
+  }
 
   if (url.pathname.startsWith('/watch')) {
     let rawParam = '';
@@ -301,30 +410,23 @@ export default async (request, context) => {
       rawParam = url.searchParams.get('id') || url.searchParams.get('v') || url.searchParams.get('video') || '';
     }
     const videoId = extractVideoIdFromParam(rawParam);
-    const video = await fetchVideoById(videoId).catch(() => null);
+    const video = await fetchVideo(videoId).catch(() => null);
     const html = renderWatchBotHtml(video, origin);
-    return new Response(html, {
-      status: video ? 200 : 404,
-      headers: {
-        'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'public, max-age=300, s-maxage=900'
-      }
-    });
+    return buildBotHtmlResponse(html, video ? 200 : 404);
   }
 
   if (url.pathname === '/') {
     const category = url.searchParams.get('category') || 'All';
+    const search = url.searchParams.get('search') || '';
+    const sort = url.searchParams.get('sort') || 'newest';
     const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10) || 1);
-    const videos = await fetchCatalogPage(category, page).catch(() => []);
-    const html = renderCatalogBotHtml({ videos, category, page, origin });
-    return new Response(html, {
-      status: 200,
-      headers: {
-        'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'public, max-age=300, s-maxage=900'
-      }
-    });
+    const videos = await fetchCatalog(category, page, { sort, search }).catch(() => []);
+    const isEmptyExtraPage = page > 1 && (!Array.isArray(videos) || videos.length === 0);
+    const html = renderCatalogBotHtml({ videos, category, page, search, pageSize: 20, origin });
+    return buildBotHtmlResponse(html, isEmptyExtraPage ? 404 : 200);
   }
 
   return context.next();
-};
+}
+
+export default async (request, context) => handleBotSeoRequest(request, context);

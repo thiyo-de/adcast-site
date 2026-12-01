@@ -1,0 +1,42 @@
+name: HornyLeaks CI Tests & Build
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+concurrency:
+  group: hornyleaks-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Root & Engine Dependencies
+        run: |
+          npm ci
+          cd adcast-sync-engine && npm ci
+
+      - name: Run Unit Test Suite
+        run: node --test tests/*.test.js
+
+      - name: Syntax Check Edge & Serverless Modules
+        run: |
+          node --check netlify/edge-functions/bot-seo.js
+          node --check netlify/functions/sitemap.mjs
+          node --check netlify/functions/resolve-stream.mjs
+          node --check netlify/functions/discover-source.mjs
+          node --check adcast-sync-engine/src/scheduler.js
+
+      - name: Verify Production Build
+        run: npm run build

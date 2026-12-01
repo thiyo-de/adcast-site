@@ -1,10 +1,21 @@
 import React from 'react';
 import { popunderLinkClass, useClickAd } from '../services/clickAdContext';
 import { formatDuration, FALLBACK_THUMB } from '../services/store';
+import { getCardTopicLabel } from '../constants/categories';
 import { buildWatchPath } from '../utils/seo';
+
+function isFreshUpload(dateStr) {
+  if (!dateStr) return false;
+  const ts = Date.parse(dateStr);
+  if (!Number.isFinite(ts)) return false;
+  const ageMs = Date.now() - ts;
+  return ageMs >= 0 && ageMs < 24 * 60 * 60 * 1000;
+}
 
 export default function VideoCard({ video, onSelect, onBookmarkToggle, isBookmarked }) {
   const popunderEligible = useClickAd() === 'popunder';
+  const showNewBadge = isFreshUpload(video?.created_at);
+  const topicLabel = getCardTopicLabel(video);
 
   const formatViews = (num) => {
     if (!num) return '0';
@@ -29,7 +40,10 @@ export default function VideoCard({ video, onSelect, onBookmarkToggle, isBookmar
     <div
       role="article"
       tabIndex={0}
-      onClick={() => onSelect(video.id, video)}
+      onClick={(e) => {
+        if (e.target.closest('a[href]')) return;
+        onSelect(video.id, video);
+      }}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
@@ -38,13 +52,12 @@ export default function VideoCard({ video, onSelect, onBookmarkToggle, isBookmar
       }}
       className="group relative flex flex-col h-full rounded-2xl glass-card overflow-hidden cursor-pointer transition-all duration-300 hover:-translate-y-1 hover:shadow-lg dark:hover:shadow-2xl focus:outline-none focus:ring-2 focus:ring-rose-500"
     >
-      {/* Native clickable link covering the card for SEO & right-click navigation */}
+      {/* Native clickable link covering the card; allow click bubbling so popunder listeners work */}
       <a
         href={buildWatchPath(video)}
         onClick={(e) => {
           if (e.metaKey || e.ctrlKey || e.shiftKey) return;
           e.preventDefault();
-          e.stopPropagation();
           onSelect(video.id, video);
         }}
         className={`absolute inset-0 z-[1] ${popunderEligible ? popunderLinkClass : ''}`}
@@ -69,13 +82,18 @@ export default function VideoCard({ video, onSelect, onBookmarkToggle, isBookmar
 
         {/* Top Badges (Standardized rounded-lg Pills) */}
         <div className="absolute top-2 left-2 flex items-center gap-1.5 z-10">
+          {showNewBadge && (
+            <span className="px-2 py-0.5 rounded-lg text-[10px] font-extrabold tracking-wider uppercase bg-rose-600 text-white shadow-sm shadow-rose-600/40">
+              NEW
+            </span>
+          )}
           {video.quality && (
             <span className="px-2 py-0.5 rounded-lg text-[10px] font-bold tracking-wider uppercase bg-black/60 text-slate-200 border border-white/20 backdrop-blur-md shadow-sm">
               {video.quality}
             </span>
           )}
           {video.is_featured && (
-            <span className="px-2 py-0.5 rounded-lg text-[10px] font-bold tracking-wider uppercase bg-rose-600 text-white shadow-sm shadow-rose-600/40 flex items-center gap-0.5">
+            <span className="px-2 py-0.5 rounded-lg text-[10px] font-bold tracking-wider uppercase bg-amber-500 text-black shadow-sm flex items-center gap-0.5">
               <i className="ri-sparkling-fill not-italic text-[10px]"></i> Hot
             </span>
           )}
@@ -90,7 +108,7 @@ export default function VideoCard({ video, onSelect, onBookmarkToggle, isBookmar
               e.stopPropagation();
               onBookmarkToggle(video.id);
             }}
-            className={`w-7 h-7 flex items-center justify-center rounded-full backdrop-blur-md transition-all ${
+            className={`relative w-8 h-8 flex items-center justify-center rounded-full backdrop-blur-md transition-all before:content-[''] before:absolute before:-inset-1.5 ${
               isBookmarked
                 ? 'bg-rose-600 text-white shadow'
                 : 'bg-black/50 text-white/80 hover:text-white hover:bg-black/80'
@@ -111,9 +129,9 @@ export default function VideoCard({ video, onSelect, onBookmarkToggle, isBookmar
       {/* Video Info Section */}
       <div className="p-3.5 flex flex-col flex-1 justify-between gap-2.5">
         <div>
-          {/* Category Tag */}
+          {/* Primary Topic / Tag Pill */}
           <span className="inline-block text-[10px] font-bold uppercase tracking-wider text-rose-500 dark:text-rose-400 mb-0.5">
-            {video.category || 'General'}
+            {topicLabel}
           </span>
 
           {/* Title (Locked to 2 lines so all cards equalize perfectly) */}

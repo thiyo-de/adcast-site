@@ -10,6 +10,7 @@ import {
   resolveStreamUrl
 } from '../services/store';
 import { api, auth, getSupabaseClient } from '../services/supabase';
+import { ADMIN_CATEGORY_OPTIONS } from '../constants/categories';
 import CustomSelect from '../components/CustomSelect';
 import Pagination from '../components/Pagination';
 
@@ -21,14 +22,7 @@ const ADAPTER_TYPE_OPTIONS = [
   { value: 'html_scrape', label: 'HTML Web Crawler', icon: 'ri-spider-line' },
 ];
 
-const CATEGORY_OPTIONS = [
-  { value: 'Trending', label: 'Trending', icon: 'ri-fire-fill', color: 'text-rose-500' },
-  { value: 'Movies', label: 'Movies', icon: 'ri-film-fill', color: 'text-rose-400' },
-  { value: 'Indian Leaks', label: 'Indian Leaks', icon: 'ri-flag-fill', color: 'text-amber-400' },
-  { value: 'Creator Leaks', label: 'Creator Leaks', icon: 'ri-shield-star-fill', color: 'text-rose-400' },
-  { value: 'Amateur', label: 'Amateur', icon: 'ri-camera-lens-fill', color: 'text-rose-400' },
-  { value: 'Hardcore', label: 'Hardcore', icon: 'ri-flashlight-fill', color: 'text-rose-400' },
-];
+const CATEGORY_OPTIONS = ADMIN_CATEGORY_OPTIONS;
 
 const QUALITY_OPTIONS = [
   { value: '4K UHD', label: '4K UHD', icon: 'ri-hd-line', badge: 'Ultra HD' },
@@ -798,11 +792,15 @@ export default function Admin({ onBack }) {
     setIsAddModalOpen(true);
   };
 
-  // Ad Slot Updates (C06: Shared, Persistent, Reactive)
+  // Ad Slot Updates (C06: Shared, Persistent, Reactive — preserve unsaved edits in sibling slots)
   const handleAdSlotUpdate = async (slotId, fields) => {
     try {
-      const updated = await api.updateAdSlot(slotId, fields);
-      setAdSettings(updated);
+      const mergedFields = { ...(adSettings[slotId] || {}), ...fields, id: slotId };
+      const updated = await api.updateAdSlot(slotId, mergedFields);
+      setAdSettings((prev) => ({
+        ...prev,
+        [slotId]: updated?.[slotId] || mergedFields
+      }));
       setSavedSlotId(slotId);
       setTimeout(() => setSavedSlotId(null), 2500);
     } catch (err) {
@@ -1012,7 +1010,16 @@ export default function Admin({ onBack }) {
 
               {/* Mobile Bottom Sheet Modal */}
               {isMobileNavOpen && (
-                <div className="fixed inset-0 z-50 flex items-end justify-center" data-react-modal="true">
+                <div
+                  className="fixed inset-0 z-50 flex items-end justify-center"
+                  data-react-modal="true"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Admin Tools Navigation"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') setIsMobileNavOpen(false);
+                  }}
+                >
                   {/* Backdrop */}
                   <div
                     className="fixed inset-0 bg-black/75 backdrop-blur-sm transition-opacity animate-in fade-in duration-200"
@@ -1033,10 +1040,10 @@ export default function Admin({ onBack }) {
                       </h3>
                       <button
                         onClick={() => setIsMobileNavOpen(false)}
-                        className="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-white/10 text-slate-500 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white flex items-center justify-center cursor-pointer"
+                        className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-white/10 text-slate-500 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white flex items-center justify-center cursor-pointer"
                         aria-label="Close menu"
                       >
-                        <i className="ri-close-line text-sm"></i>
+                        <i className="ri-close-line text-base"></i>
                       </button>
                     </div>
 
@@ -1401,8 +1408,49 @@ export default function Admin({ onBack }) {
               </p>
             </div>
           ) : (
-            <div className="rounded-2xl glass-panel overflow-x-auto border border-slate-200/80 dark:border-white/10 scrollbar-none">
-              <table className="w-full min-w-[600px] text-left text-xs text-slate-600 dark:text-slate-300">
+            <>
+              {/* Mobile Cards (<640px) — eliminates horizontal min-w-[600px] overflow */}
+              <div className="sm:hidden space-y-3">
+                {pendingVideos.map((vid) => (
+                  <div key={`m-rev-${vid.id}`} className="p-3.5 rounded-2xl glass-panel border border-slate-200/80 dark:border-white/10 space-y-3">
+                    <div className="flex items-start gap-3">
+                      <div className="w-24 aspect-video rounded-lg overflow-hidden bg-slate-950 shrink-0">
+                        <img
+                          src={vid.thumbnail_url || '/icon.png'}
+                          alt=""
+                          className="w-full h-full object-cover"
+                          onError={(e) => { e.currentTarget.src = '/icon.png'; }}
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="font-bold text-xs text-slate-900 dark:text-white line-clamp-2">{vid.title}</div>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                          <span className="px-2 py-0.5 rounded-full font-bold bg-rose-500/10 text-rose-500 border border-rose-500/20">{vid.category}</span>
+                          <span className="font-mono text-slate-500 dark:text-slate-400">{vid.duration || '10:00'}</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 pt-2 border-t border-slate-200/60 dark:border-white/[0.06]">
+                      <button
+                        onClick={() => handleApproveVideo(vid.id)}
+                        className="flex-1 min-h-[44px] px-3 py-2 rounded-xl bg-emerald-600/10 hover:bg-emerald-600 text-emerald-600 hover:text-white font-bold text-xs transition-all cursor-pointer flex items-center justify-center gap-1"
+                      >
+                        <i className="ri-check-line not-italic text-sm"></i> Approve
+                      </button>
+                      <button
+                        onClick={() => handleRejectVideo(vid.id)}
+                        className="flex-1 min-h-[44px] px-3 py-2 rounded-xl bg-rose-600/10 hover:bg-rose-600 text-rose-600 hover:text-white font-bold text-xs transition-all cursor-pointer flex items-center justify-center gap-1"
+                      >
+                        <i className="ri-close-line not-italic text-sm"></i> Reject
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Desktop Table (>=640px) */}
+              <div className="hidden sm:block rounded-2xl glass-panel overflow-x-auto border border-slate-200/80 dark:border-white/10 scrollbar-none">
+                <table className="w-full min-w-[600px] text-left text-xs text-slate-600 dark:text-slate-300">
                 <thead className="bg-slate-100/70 dark:bg-white/[0.03] text-slate-800 dark:text-slate-200 uppercase font-mono text-[10px] tracking-wider border-b border-slate-200/80 dark:border-white/10">
                   <tr>
                     <th className="p-3.5">Preview</th>
@@ -1457,7 +1505,8 @@ export default function Admin({ onBack }) {
                   ))}
                 </tbody>
               </table>
-            </div>
+              </div>
+            </>
           )}
         </div>
       )}
@@ -1752,7 +1801,7 @@ export default function Admin({ onBack }) {
                             <span className="text-slate-100 truncate font-medium">{vid.title}</span>
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0 font-mono text-[10px] text-slate-400">
-                            <span>{vid.source_name || vid.category}</span>
+                            <span>{crawlerSources.find((s) => s.id === vid.source_id)?.name || vid.source_name || vid.category}</span>
                           </div>
                         </div>
                       ))}
@@ -1823,20 +1872,20 @@ export default function Admin({ onBack }) {
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Target Website Catalog URL *
                   </label>
-                  <div className="flex gap-2">
+                  <div className="flex flex-col sm:flex-row gap-2">
                     <input
                       type="url"
                       required
                       value={sourceForm.url}
                       onChange={(e) => setSourceForm({ ...sourceForm, url: e.target.value })}
                       placeholder="https://www.eporner.com or https://site.com/feed"
-                      className="flex-1 px-3.5 py-2.5 bg-slate-100 dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 rounded-xl text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:border-rose-500"
+                      className="min-w-0 flex-1 px-3.5 py-2.5 bg-slate-100 dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 rounded-xl text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:border-rose-500"
                     />
                     <button
                       type="button"
                       onClick={handleDiscoverUrl}
                       disabled={isDiscovering || !sourceForm.url}
-                      className="px-3.5 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs flex items-center gap-1.5 transition-all disabled:opacity-50 shrink-0 cursor-pointer"
+                      className="min-h-[44px] sm:min-h-0 px-3.5 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-all disabled:opacity-50 shrink-0 cursor-pointer"
                       title="Auto-detect source type and discover video streams"
                     >
                       {isDiscovering ? <i className="ri-loader-4-line not-italic animate-spin text-sm"></i> : <i className="ri-magic-line not-italic text-sm"></i>}
@@ -2058,7 +2107,7 @@ export default function Admin({ onBack }) {
         <div className="space-y-6">
           <div className="p-4 rounded-2xl bg-cyan-500/10 border border-cyan-500/20 text-xs text-cyan-600 dark:text-cyan-300 flex items-center justify-between">
             <span>
-              💡 <strong>Ad Placement:</strong> Paste your real ad tags from <strong>ExoClick, JuicyAds, TrafficFactory, or Adsterra</strong> below.
+              💡 <strong>Ad Placement:</strong> Manage verified <strong>ExoClick</strong> display, native, VAST, popunder, interstitial, and skyscraper zones below.
             </span>
             <span className="font-bold uppercase text-[10px] tracking-wider px-2.5 py-0.5 rounded-full bg-cyan-500/20">
               Live Synced
@@ -2231,12 +2280,12 @@ export default function Admin({ onBack }) {
               {dmcaList.map((req) => (
                 <div
                   key={req.id}
-                  className="p-4 rounded-2xl glass-card flex items-center justify-between gap-4"
+                  className="p-4 rounded-2xl glass-card flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                 >
-                  <div>
-                    <div className="flex items-center gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="font-bold text-slate-900 dark:text-white text-xs">{req.claimant_name}</span>
-                      <span className="text-slate-400 text-xs">({req.claimant_email})</span>
+                      <span className="text-slate-400 text-xs break-all">({req.claimant_email})</span>
                       <span
                         className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
                           req.status === 'resolved'
@@ -2247,14 +2296,14 @@ export default function Admin({ onBack }) {
                         {req.status}
                       </span>
                     </div>
-                    <p className="text-xs text-rose-500 font-mono mt-1">{req.video_url}</p>
-                    {req.notes && <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">{req.notes}</p>}
+                    <p className="text-xs text-rose-500 font-mono mt-1 break-all">{req.video_url}</p>
+                    {req.notes && <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 break-words">{req.notes}</p>}
                   </div>
 
                   {req.status === 'pending' && (
                     <button
                       onClick={() => handleResolveDMCA(req.id)}
-                      className="px-4 py-1.5 rounded-full bg-emerald-600 text-white text-xs font-bold"
+                      className="min-h-[44px] sm:min-h-0 px-4 py-2 sm:py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shrink-0 self-start sm:self-center cursor-pointer"
                     >
                       Mark Resolved
                     </button>

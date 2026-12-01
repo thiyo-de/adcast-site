@@ -58,6 +58,7 @@ export default function InterstitialTrigger({ currentView, videoId }) {
       disposed = true;
       clearTimeout(timer);
       observer.disconnect();
+      bodyObserver.disconnect();
       window.removeEventListener('click', startSafetyTimer, true);
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('creativeDisplayed-' + zone, checkDisplay);
@@ -67,7 +68,7 @@ export default function InterstitialTrigger({ currentView, videoId }) {
     }
     function checkDisplay() {
       if (disposed) return;
-      const overlay = host.querySelector(overlaySelector);
+      const overlay = host.querySelector(overlaySelector) || document.body.querySelector(overlaySelector);
       if (!overlay || !overlay.getClientRects().length || getComputedStyle(overlay).visibility === 'hidden') {
         if (display) dispose();
         return;
@@ -105,7 +106,15 @@ export default function InterstitialTrigger({ currentView, videoId }) {
       }
     }
     function startSafetyTimer(event) {
-      if (display || timer || host.contains(event.target) || event.target.closest?.('[role="dialog"]')) return;
+      if (
+        display ||
+        timer ||
+        host.contains(event.target) ||
+        event.target.closest?.('[role="dialog"]') ||
+        event.target.closest?.('[aria-label="Play video"]')
+      ) {
+        return;
+      }
       if (!beforeLock) {
         beforeLock = {
           overflow: document.body.style.overflow,
@@ -130,6 +139,8 @@ export default function InterstitialTrigger({ currentView, videoId }) {
     // ExoClick owns dismissal, click-through and any close delay.
     const observer = new MutationObserver(checkDisplay);
     observer.observe(host, { subtree: true, childList: true, attributes: true, attributeFilter: ['style', 'class', 'hidden'] });
+    const bodyObserver = new MutationObserver(checkDisplay);
+    bodyObserver.observe(document.body, { childList: true });
     window.addEventListener('click', startSafetyTimer, true);
     document.addEventListener('keydown', onKey);
     document.addEventListener('creativeDisplayed-' + zone, checkDisplay);

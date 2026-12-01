@@ -17,6 +17,10 @@ on:
         required: false
         default: 'manual'
 
+concurrency:
+  group: hornyleaks-auto-sync
+  cancel-in-progress: false
+
 jobs:
   sync-and-audit:
     runs-on: ubuntu-latest
@@ -44,7 +48,7 @@ jobs:
           INPUT_CORRELATION_ID: ${{ github.event.inputs.correlation_id }}
         run: |
           cd adcast-sync-engine
-          node src/scheduler.js --source="${INPUT_SOURCE_ID:-all}" --correlation="${INPUT_CORRELATION_ID:-cron}"
+          node src/scheduler.js --source="${INPUT_SOURCE_ID:-due}" --correlation="${INPUT_CORRELATION_ID:-cron}"
 
       - name: Run Stream Health Audit (Auto Soft-Delete Dead Streams)
         env:

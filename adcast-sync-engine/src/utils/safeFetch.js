@@ -66,12 +66,22 @@ export async function assertSafeDestination(rawUrl) {
     throw new Error(`Blocked scheme: ${parsed.protocol} is not allowed. Only HTTP and HTTPS are permitted.`);
   }
 
-  const hostname = parsed.hostname;
+  const hostname = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
 
-  // Direct IP checks
+  if (!hostname || hostname === 'localhost' || hostname.endsWith('.local') || hostname.endsWith('.internal')) {
+    throw new Error(`Blocked destination: ${hostname || rawUrl} is not allowed (SSRF Protection).`);
+  }
+
+  // Direct IPv4 / IPv6 checks
   if (/^(\d{1,3}\.){3}\d{1,3}$/.test(hostname)) {
     if (isPrivateIPv4(hostname)) {
       throw new Error(`Blocked destination: ${hostname} is a private or internal IP address (SSRF Protection).`);
+    }
+    return true;
+  }
+  if (hostname.includes(':')) {
+    if (isPrivateIPv6(hostname)) {
+      throw new Error(`Blocked destination: ${hostname} is a private or internal IPv6 address (SSRF Protection).`);
     }
     return true;
   }
@@ -139,31 +149,52 @@ export function detectChallenge(headers = {}, body = '') {
  * SSRF-Safe Fetch Wrapper with Bounded Payload, Timeouts, and Anti-Bot Detection.
  */
 export async function safeFetch(targetUrl, options = {}) {
-  // 1. SSRF Defense Check
-  await assertSafeDestination(targetUrl);
-
+  const fetchImpl = options.axiosImpl || axios;
   const timeout = options.timeout || DEFAULT_TIMEOUT_MS;
-  const headers = {
-    ...getStealthHeaders(targetUrl),
-    ...(options.headers || {})
-  };
+  const maxRedirects = Number.isFinite(options.maxRedirects) ? options.maxRedirects : 4;
+  const originInitial = new URL(targetUrl).origin;
+  let currentUrl = targetUrl;
+  let redirectCount = 0;
 
   try {
-    const response = await axios({
-      url: targetUrl,
-      method: options.method || 'GET',
-      headers,
-      timeout,
-      maxContentLength: MAX_PAYLOAD_BYTES,
-      maxBodyLength: MAX_PAYLOAD_BYTES,
-      maxRedirects: 4,
-      validateStatus: () => true, // Manually handle status codes
-      beforeRedirect: async (options, { headers }) => {
-        if (options.href) {
-          await assertSafeDestination(options.href);
-        }
+    let response;
+    while (true) {
+      // Awaited per-hop SSRF validation across both initial request and redirects
+      await assertSafeDestination(currentUrl);
+
+      const headers = {
+        ...getStealthHeaders(currentUrl),
+        ...(options.headers || {})
+      };
+      if (redirectCount > 0 && new URL(currentUrl).origin !== originInitial) {
+        delete headers.Authorization;
+        delete headers.authorization;
+        delete headers.Cookie;
+        delete headers.cookie;
       }
-    });
+
+      response = await fetchImpl({
+        url: currentUrl,
+        method: options.method || 'GET',
+        headers,
+        timeout,
+        maxContentLength: MAX_PAYLOAD_BYTES,
+        maxBodyLength: MAX_PAYLOAD_BYTES,
+        maxRedirects: 0,
+        validateStatus: () => true
+      });
+
+      const location = response.headers?.location || response.headers?.Location;
+      if (response.status >= 300 && response.status < 400 && location) {
+        if (redirectCount >= maxRedirects) {
+          return { ok: false, status: response.status, isChallenge: false, error: 'Maximum redirect limit exceeded' };
+        }
+        currentUrl = new URL(location, currentUrl).href;
+        redirectCount += 1;
+        continue;
+      }
+      break;
+    }
 
     // 2. Cloudflare & Bot Challenge Detection
     const challenge = detectChallenge(response.headers, response.data);
@@ -186,7 +217,7 @@ export async function safeFetch(targetUrl, options = {}) {
       data: response.data
     };
   } catch (err) {
-    if (err.message.includes('Blocked destination') || err.code === 'ENOTFOUND') {
+    if (err.message.includes('Blocked destination') || err.message.includes('Blocked scheme') || err.code === 'ENOTFOUND') {
       throw err;
     }
     if (err.code === 'ECONNABORTED' || err.message.includes('timeout')) {
