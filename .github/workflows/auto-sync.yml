@@ -1,4 +1,5 @@
 name: HornyLeaks Auto Sync & Health Check
+run-name: "HornyLeaks Sync [${{ github.event.inputs.source_id || 'cron' }}] (${{ github.event.inputs.correlation_id || github.run_number }})"
 
 on:
   schedule:
@@ -34,6 +35,7 @@ jobs:
           npm ci
 
       - name: Run Video Synchronization Engine
+        if: ${{ inputs.source_id != '__health_only__' }}
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
@@ -48,6 +50,11 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          INPUT_SOURCE_ID: ${{ github.event.inputs.source_id }}
         run: |
           cd adcast-sync-engine
-          npm run health-check
+          if [ "$INPUT_SOURCE_ID" = "__health_only__" ]; then
+            node src/healthChecker.js --full
+          else
+            npm run health-check
+          fi

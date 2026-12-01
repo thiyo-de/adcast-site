@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   store,
   parseToEmbedUrl,
@@ -113,8 +113,30 @@ export default function Admin({ onBack }) {
   const [editingSourceId, setEditingSourceId] = useState(null);
   const [isSyncingEngine, setIsSyncingEngine] = useState(false);
   const [syncStatus, setSyncStatus] = useState(null);
+  const [syncTerminal, setSyncTerminal] = useState(null);
+  const syncPollTimerRef = useRef(null);
+  const syncPollMetaRef = useRef({
+    correlationId: '',
+    runId: '',
+    startedAt: '',
+    startedMs: 0,
+    targetName: '',
+    active: false
+  });
   const [isDiscovering, setIsDiscovering] = useState(false);
   const [discoveryResult, setDiscoveryResult] = useState(null);
+
+  const stopSyncPolling = () => {
+    syncPollMetaRef.current.active = false;
+    if (syncPollTimerRef.current) {
+      clearInterval(syncPollTimerRef.current);
+      syncPollTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => stopSyncPolling();
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -400,15 +422,180 @@ export default function Admin({ onBack }) {
     }
   };
 
+  const runSyncStatusPoll = async (forceRefresh = false) => {
+    const meta = syncPollMetaRef.current;
+    if (!meta.active && !forceRefresh) return;
+
+    if (!forceRefresh && meta.startedMs && Date.now() - meta.startedMs > 8 * 60 * 1000) {
+      stopSyncPolling();
+      setSyncTerminal((prev) =>
+        prev
+          ? {
+              ...prev,
+              polling: false,
+              error: 'Live polling paused after 8 minutes. Click "Refresh Logs" to fetch the latest status.'
+            }
+          : prev
+      );
+      return;
+    }
+
+    const statusRes = await api.getSyncStatus({
+      correlationId: meta.correlationId,
+      runId: meta.runId,
+      includeLogs: true
+    });
+
+    if (!meta.startedAt && statusRes?.run?.createdAt) {
+      syncPollMetaRef.current.startedAt = statusRes.run.createdAt;
+    }
+
+    const sinceIso = syncPollMetaRef.current.startedAt;
+    const liveVideos = sinceIso ? await api.getRecentSyncedVideos({ sinceIso }) : [];
+
+    if (!statusRes?.ok) {
+      const fatal = statusRes?.status === 'unconfigured' || statusRes?.status === 'unauthorized';
+      if (fatal) {
+        stopSyncPolling();
+      }
+      setSyncTerminal((prev) =>
+        prev
+          ? {
+              ...prev,
+              polling: fatal ? false : prev.polling,
+              error: statusRes?.message || 'Unable to fetch GitHub Actions status.',
+              liveVideos: liveVideos.length > 0 ? liveVideos : prev.liveVideos || [],
+              lastUpdatedAt: new Date().toISOString()
+            }
+          : prev
+      );
+      return;
+    }
+
+    if (statusRes.run?.id) {
+      syncPollMetaRef.current.runId = String(statusRes.run.id);
+    }
+
+    const isCompleted = statusRes.run?.status === 'completed';
+    if (isCompleted) {
+      stopSyncPolling();
+      loadData();
+    }
+
+    setSyncTerminal((prev) => ({
+      ...(prev || {}),
+      correlationId: meta.correlationId || statusRes.correlationId || '',
+      targetName: meta.targetName || prev?.targetName || statusRes.run?.name || 'Latest Sync Run',
+      startedAt: sinceIso || statusRes.run?.createdAt || new Date().toISOString(),
+      runId: statusRes.run?.id ? String(statusRes.run.id) : meta.runId || '',
+      runNumber: statusRes.run?.runNumber || prev?.runNumber || null,
+      runName: statusRes.run?.name || prev?.runName || '',
+      htmlUrl: statusRes.run?.htmlUrl || prev?.htmlUrl || '',
+      status: statusRes.matched ? statusRes.run?.status : 'waiting_for_runner',
+      conclusion: statusRes.run?.conclusion || null,
+      steps: Array.isArray(statusRes.steps) ? statusRes.steps : [],
+      logs: statusRes.logsAvailable && statusRes.logs ? statusRes.logs : prev?.logs || '',
+      logsAvailable: Boolean(statusRes.logsAvailable),
+      liveVideos: liveVideos.length > 0 ? liveVideos : prev?.liveVideos || [],
+      error: null,
+      lastUpdatedAt: new Date().toISOString(),
+      polling: !isCompleted && syncPollMetaRef.current.active
+    }));
+  };
+
+  const startSyncTerminalTracking = ({ correlationId = '', runId = '', targetName = 'All Active Sources' } = {}) => {
+    stopSyncPolling();
+    const nowIso = new Date().toISOString();
+    syncPollMetaRef.current = {
+      correlationId,
+      runId: runId ? String(runId) : '',
+      startedAt: nowIso,
+      startedMs: Date.now(),
+      targetName,
+      active: true
+    };
+
+    setSyncTerminal({
+      correlationId,
+      targetName,
+      startedAt: nowIso,
+      runId: runId ? String(runId) : '',
+      runNumber: null,
+      runName: '',
+      htmlUrl: '',
+      status: correlationId ? 'waiting_for_runner' : 'loading',
+      conclusion: null,
+      steps: [],
+      logs: '',
+      logsAvailable: false,
+      liveVideos: [],
+      error: null,
+      lastUpdatedAt: nowIso,
+      polling: true
+    });
+
+    setTimeout(() => {
+      runSyncStatusPoll(false);
+    }, 1500);
+
+    syncPollTimerRef.current = setInterval(() => {
+      runSyncStatusPoll(false);
+    }, 3000);
+  };
+
+  const handleInspectLatestRun = async () => {
+    stopSyncPolling();
+    const nowIso = new Date().toISOString();
+    syncPollMetaRef.current = {
+      correlationId: '',
+      runId: '',
+      startedAt: '',
+      startedMs: Date.now(),
+      targetName: 'Latest GitHub Actions Run',
+      active: true
+    };
+    setSyncTerminal({
+      correlationId: '',
+      targetName: 'Latest GitHub Actions Run',
+      startedAt: nowIso,
+      runId: '',
+      runNumber: null,
+      runName: '',
+      htmlUrl: '',
+      status: 'loading',
+      conclusion: null,
+      steps: [],
+      logs: '',
+      logsAvailable: false,
+      liveVideos: [],
+      error: null,
+      lastUpdatedAt: nowIso,
+      polling: true
+    });
+
+    await runSyncStatusPoll(true);
+    if (syncPollMetaRef.current.active) {
+      syncPollTimerRef.current = setInterval(() => {
+        runSyncStatusPoll(false);
+      }, 3000);
+    }
+  };
+
   const handleTriggerDeadHealthCheck = async () => {
     setIsCheckingDeadHealth(true);
     setDeadHealthNotice(null);
     try {
-      const res = await api.triggerSync();
+      const res = await api.triggerSync({ id: '__health_only__', name: 'Full Stream Health Audit' });
       if (res.ok) {
+        if (res.jobId) {
+          startSyncTerminalTracking({
+            correlationId: res.jobId,
+            targetName: 'Full Stream Health Audit'
+          });
+        }
         setDeadHealthNotice({
           type: 'success',
-          message: 'Health check & auto-restore job dispatched! Working streams in Dead Streams will auto-restore within ~1–2 minutes.'
+          message: 'Full stream health audit dispatched! Working streams in Dead Streams will auto-restore automatically as checks complete.'
         });
       } else {
         setDeadHealthNotice({
@@ -563,6 +750,12 @@ export default function Admin({ onBack }) {
           jobId: res.jobId,
           message: res.message || 'Workflow dispatched to GitHub Actions runner queue.'
         });
+        if (res.jobId) {
+          startSyncTerminalTracking({
+            correlationId: res.jobId,
+            targetName: source ? source.name : 'All Active Sources'
+          });
+        }
         loadData();
       } else if (res.status === 'unconfigured') {
         setSyncStatus({
@@ -1295,6 +1488,16 @@ export default function Admin({ onBack }) {
               </button>
 
               <button
+                type="button"
+                onClick={handleInspectLatestRun}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl glass-button text-xs font-bold text-slate-700 dark:text-slate-200"
+                title="View live workflow steps & plain-text logs from GitHub Actions"
+              >
+                <i className="ri-terminal-box-line not-italic text-cyan-500 text-sm"></i>
+                Live Logs
+              </button>
+
+              <button
                 onClick={() => {
                   setActiveTab('quarantine');
                 }}
@@ -1394,6 +1597,191 @@ export default function Admin({ onBack }) {
             </div>
           )}
 
+          {/* Live Sync Terminal (GitHub Actions Step Progress, Live Supabase Inserts & Console Logs) */}
+          {syncTerminal && (
+            <div className="rounded-2xl overflow-hidden border border-slate-700/80 bg-slate-950 text-slate-200 shadow-xl animate-fade-in">
+              <div className="px-4 py-3 bg-slate-900/90 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                      syncTerminal.status === 'completed'
+                        ? syncTerminal.conclusion === 'success'
+                          ? 'bg-emerald-400'
+                          : 'bg-rose-500'
+                        : 'bg-cyan-400 animate-pulse'
+                    }`}
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-white flex flex-wrap items-center gap-2">
+                      <span>Live Sync Terminal</span>
+                      <span className="text-[11px] font-normal text-slate-400 truncate">
+                        • {syncTerminal.targetName}
+                      </span>
+                      {syncTerminal.runNumber && (
+                        <span className="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] font-mono text-cyan-300">
+                          Run #{syncTerminal.runNumber}
+                        </span>
+                      )}
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase ${
+                          syncTerminal.status === 'completed'
+                            ? syncTerminal.conclusion === 'success'
+                              ? 'bg-emerald-500/20 text-emerald-300'
+                              : 'bg-rose-500/20 text-rose-300'
+                            : 'bg-cyan-500/20 text-cyan-300'
+                        }`}
+                      >
+                        {syncTerminal.status === 'completed'
+                          ? syncTerminal.conclusion || 'completed'
+                          : syncTerminal.status === 'waiting_for_runner'
+                          ? 'waiting for runner'
+                          : syncTerminal.status || 'running'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 text-[11px]">
+                  {syncTerminal.htmlUrl && (
+                    <a
+                      href={syncTerminal.htmlUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold inline-flex items-center gap-1"
+                    >
+                      <span>GitHub Run</span>
+                      <i className="ri-external-link-line not-italic text-xs"></i>
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => runSyncStatusPoll(true)}
+                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 font-semibold inline-flex items-center gap-1"
+                  >
+                    <i className={`ri-refresh-line not-italic text-xs ${syncTerminal.polling ? 'animate-spin' : ''}`}></i>
+                    <span>Refresh</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopSyncPolling();
+                      setSyncTerminal(null);
+                    }}
+                    className="p-1 text-slate-400 hover:text-white"
+                    title="Close Terminal"
+                  >
+                    <i className="ri-close-line not-italic text-base"></i>
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-4 space-y-3 text-xs">
+                {syncTerminal.error && (
+                  <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[11px]">
+                    {syncTerminal.error}
+                  </div>
+                )}
+
+                {syncTerminal.steps && syncTerminal.steps.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Workflow Steps
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {syncTerminal.steps.map((step) => {
+                        const isDone = step.status === 'completed';
+                        const isSuccess = isDone && step.conclusion === 'success';
+                        const isSkipped = isDone && step.conclusion === 'skipped';
+                        const isFailed = isDone && !isSuccess && !isSkipped;
+                        const isActive = step.status === 'in_progress';
+
+                        return (
+                          <span
+                            key={`${step.number}_${step.name}`}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-mono border ${
+                              isSuccess
+                                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                                : isFailed
+                                ? 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                                : isActive
+                                ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-200'
+                                : 'bg-slate-900 border-slate-800 text-slate-400'
+                            }`}
+                          >
+                            <i
+                              className={`not-italic text-xs ${
+                                isSuccess
+                                  ? 'ri-checkbox-circle-fill text-emerald-400'
+                                  : isFailed
+                                  ? 'ri-close-circle-fill text-rose-400'
+                                  : isSkipped
+                                  ? 'ri-skip-forward-line text-slate-500'
+                                  : isActive
+                                  ? 'ri-loader-4-line animate-spin text-cyan-300'
+                                  : 'ri-time-line text-slate-500'
+                              }`}
+                            ></i>
+                            <span>{step.name}</span>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    <span>Live Database Inserts ({syncTerminal.liveVideos?.length || 0})</span>
+                    {syncTerminal.lastUpdatedAt && (
+                      <span className="font-mono font-normal text-slate-500">
+                        Updated {new Date(syncTerminal.lastUpdatedAt).toLocaleTimeString()}
+                      </span>
+                    )}
+                  </div>
+                  {syncTerminal.liveVideos && syncTerminal.liveVideos.length > 0 ? (
+                    <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
+                      {syncTerminal.liveVideos.map((vid) => (
+                        <div
+                          key={vid.id}
+                          className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-[11px]"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono font-bold text-[9px] shrink-0">
+                              +NEW
+                            </span>
+                            <span className="text-slate-100 truncate font-medium">{vid.title}</span>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0 font-mono text-[10px] text-slate-400">
+                            <span>{vid.source_name || vid.category}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="px-3 py-2 rounded-lg bg-slate-900/70 border border-slate-800/80 text-[11px] font-mono text-slate-400">
+                      {syncTerminal.status === 'completed'
+                        ? 'No new videos inserted during this run (either catalog limit reached or no unseen items).'
+                        : 'Listening for new videos pushed to Supabase every 3s...'}
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Runner Console Output
+                  </div>
+                  <pre className="p-3 rounded-xl bg-black/70 border border-slate-800 text-[11px] font-mono text-emerald-300/90 max-h-72 overflow-auto whitespace-pre-wrap leading-relaxed">
+                    {syncTerminal.logs
+                      ? syncTerminal.logs
+                      : syncTerminal.status === 'completed'
+                      ? 'Workflow completed, but plain-text runner logs could not be retrieved.'
+                      : 'Job is active on GitHub Actions. Plain-text runner stdout streams automatically once the job finishes (~30-60s).'}
+                  </pre>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Form: Add / Edit Target Video Source */}
           <div className="p-5 sm:p-6 rounded-2xl glass-panel space-y-4">
             <div className="flex items-center justify-between border-b border-slate-200/80 dark:border-white/10 pb-3">
@@ -1406,7 +1794,7 @@ export default function Admin({ onBack }) {
                   type="button"
                   onClick={() => {
                     setEditingSourceId(null);
-                    setSourceForm({ name: '', url: '', category: 'Trending', video_limit: 15 });
+                    setSourceForm({ name: '', url: '', category: 'Trending', video_limit: 15, type: 'json_api', auto_approve: true });
                   }}
                   className="text-xs text-slate-400 hover:text-rose-500 font-semibold"
                 >
@@ -1570,7 +1958,7 @@ export default function Admin({ onBack }) {
                           {source.category}
                         </span>
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border border-cyan-500/20">
-                          {source.source_type || 'json_api'}
+                          {source.type || source.source_type || 'json_api'}
                         </span>
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-slate-500/10 text-slate-400 border border-slate-500/20">
                           Limit: {source.video_limit || 15}
@@ -1583,6 +1971,13 @@ export default function Admin({ onBack }) {
                         {source.access_state === 'blocked_challenge' ? (
                           <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-rose-500/10 text-rose-500 border border-rose-500/20 flex items-center gap-1">
                             <i className="ri-shield-alert-fill"></i> Challenge Blocked
+                          </span>
+                        ) : source.access_state?.startsWith('error:') ? (
+                          <span
+                            className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-500/10 text-amber-500 border border-amber-500/20 flex items-center gap-1"
+                            title={source.access_state}
+                          >
+                            <i className="ri-error-warning-fill not-italic"></i> {source.access_state.replace(/^error:\s*/i, '')}
                           </span>
                         ) : (
                           <span
@@ -1955,7 +2350,19 @@ export default function Admin({ onBack }) {
                     : 'bg-amber-500/10 border-amber-500/30 text-amber-400'
                 }`}
               >
-                <span>{deadHealthNotice.message}</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>{deadHealthNotice.message}</span>
+                  {deadHealthNotice.type === 'success' && syncTerminal && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('crawler')}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 font-bold text-[11px] inline-flex items-center gap-1"
+                    >
+                      <i className="ri-terminal-box-line not-italic"></i>
+                      <span>Open Live Terminal</span>
+                    </button>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={() => setDeadHealthNotice(null)}

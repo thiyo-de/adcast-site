@@ -1,4 +1,5 @@
 import dns from 'node:dns/promises';
+import { verifyAdminRequest } from './_adminAuth.mjs';
 
 // Checks whether an IP address is in a loopback, private, or cloud metadata range
 function isPrivateIp(ip) {
@@ -76,78 +77,11 @@ export default async (req, context) => {
   }
 
   // 1. Authorization Verification (Strict Admin Role Required)
-  const authHeader = req.headers.get('authorization') || '';
-  const token = authHeader.replace(/^Bearer\s+/i, '').trim();
-
-  const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-  const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY;
-
-  if (!token) {
-    return new Response(JSON.stringify({
-      ok: false,
-      status: 'unauthorized',
-      message: 'Missing authorization token.'
-    }), {
-      status: 401,
-      headers: { 'Content-Type': 'application/json' }
-    });
-  }
-
-  if (!supabaseUrl || !supabaseKey) {
-    return new Response(JSON.stringify({
-      ok: false,
-      status: 'server_configuration_error',
-      message: 'Supabase credentials are not configured on server environment.'
-    }), {
-      status: 500,
-      headers: { 'Content-Type': 'application/json' }
-    });
-  }
-
-  try {
-    const userRes = await fetch(`${supabaseUrl}/auth/v1/user`, {
-      headers: {
-        'Authorization': `Bearer ${token}`,
-        'apikey': supabaseKey
-      }
-    });
-
-    if (!userRes.ok) {
-      return new Response(JSON.stringify({
-        ok: false,
-        status: 'unauthorized',
-        message: 'Invalid or expired administrator session.'
-      }), {
-        status: 401,
-        headers: { 'Content-Type': 'application/json' }
-      });
-    }
-
-    const userData = await userRes.json().catch(() => ({}));
-    const isAdmin =
-      userData.email === 'admin@hornyleaks.site' ||
-      userData.app_metadata?.role === 'admin';
-
-    if (!isAdmin) {
-      return new Response(JSON.stringify({
-        ok: false,
-        status: 'forbidden',
-        message: 'Administrator privileges required for crawler source discovery.'
-      }), {
-        status: 403,
-        headers: { 'Content-Type': 'application/json' }
-      });
-    }
-  } catch (err) {
-    console.error('[AUTH ERROR]', err);
-    return new Response(JSON.stringify({
-      ok: false,
-      status: 'unauthorized',
-      message: 'Authentication verification service error.'
-    }), {
-      status: 401,
-      headers: { 'Content-Type': 'application/json' }
-    });
+  const authResult = await verifyAdminRequest(req, {
+    forbiddenMessage: 'Administrator privileges required for crawler source discovery.'
+  });
+  if (!authResult.ok) {
+    return authResult.response;
   }
 
   // 2. Parse Target URL

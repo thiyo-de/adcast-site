@@ -138,10 +138,10 @@ export default function Home({
       {/* 3. Stream Feed Header & Sorting Bar */}
       <div id="catalog-feed" className="relative z-30 p-3 sm:p-3.5 rounded-2xl glass-panel flex flex-wrap items-center justify-between gap-2 sm:gap-3 text-xs">
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-          <h2 className="text-xs sm:text-sm md:text-base font-extrabold text-slate-900 dark:text-white tracking-tight flex items-center gap-1.5 shrink-0 whitespace-nowrap">
+          <h1 className="text-xs sm:text-sm md:text-base font-extrabold text-slate-900 dark:text-white tracking-tight flex items-center gap-1.5 shrink-0 whitespace-nowrap">
             <i className="ri-movie-2-line not-italic text-rose-500 text-sm sm:text-base"></i>
             <span>{selectedCategory === 'All' ? 'Curated Streams' : `${selectedCategory}`}</span>
-          </h2>
+          </h1>
           {selectedCategory !== 'All' && (
             <button
               type="button"

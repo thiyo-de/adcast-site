@@ -9,7 +9,7 @@ import {
 const FALLBACK_SUPABASE_URL = 'https://hrvlgnnetoexdbaaebfo.supabase.co';
 const FALLBACK_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imhydmxnbm5ldG9leGRiYWFlYmZvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ0NzMyMTMsImV4cCI6MjExMDA0OTIxM30.ZtBow6MB1bE4eusuSAjuHredn3FaL6y4dkoWnkK3zhM';
 
-const BOT_UA_REGEX = /(telegrambot|whatsapp|twitterbot|facebookexternalhit|facebot|discordbot|slackbot|linkedinbot|pinterest|embedly|redditbot|skypeuripreview|applebot|googlebot|yandex|bingbot|duckduckbot|baiduspider|slurp|petalbot|semrushbot|ahrefsbot)/i;
+const BOT_UA_REGEX = /(telegrambot|whatsapp|twitterbot|facebookexternalhit|facebot|discordbot|slackbot|linkedinbot|pinterest|embedly|redditbot|skypeuripreview|applebot|googlebot|google-inspectiontool|googleother|adsbot-google|yandex|bingbot|duckduckbot|baiduspider|slurp|petalbot|semrushbot|ahrefsbot)/i;
 
 export function isBotUserAgent(userAgent = '') {
   return BOT_UA_REGEX.test(String(userAgent || ''));

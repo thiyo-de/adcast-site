@@ -179,64 +179,83 @@ async function loadKnownVideoLookups() {
   return { existingThumbs, existingTitles };
 }
 
+function createFailedScrapeList(flags = {}) {
+  const arr = [];
+  Object.assign(arr, flags);
+  return arr;
+}
+
 /**
  * Dedicated 2-hop scraper for CriollasX (WordPress catalog -> Mega.nz / Streamtape embed).
- * Skips sticky promos and pre-skips known videos before detail fetches to limit HTTP overhead.
+ * Evaluates only the top `targetLimit` newest catalog posts, skipping known DB entries before detail fetches.
  */
 export async function scrapeCriollasX(source, limit = 10, options = {}) {
   const { url = `${CRIOLLASX_ORIGIN}/`, category = 'Creator Leaks' } = source || {};
   const targetLimit = Math.max(1, parseInt(limit, 10) || 10);
-  console.log(`  [CRIOLLASX] Scraping catalog: ${url} (target limit: ${targetLimit})`);
+  const fetchFn = options.fetchFn || safeFetch;
+  const sleepFn = options.sleepFn || sleep;
+  console.log(`  [CRIOLLASX] Scraping top ${targetLimit} catalog post(s): ${url}`);
 
   const known = options.knownLookups || (options.skipDbLookup ? { existingThumbs: new Set(), existingTitles: new Set() } : await loadKnownVideoLookups());
   const items = [];
   const seenEmbeds = new Set();
+  const seenPostUrls = new Set();
+  let evaluatedCards = 0;
+  let skippedKnown = 0;
   let currentUrl = url;
   let page = 1;
   const MAX_PAGES = 3;
 
-  while (currentUrl && items.length < targetLimit && page <= MAX_PAGES) {
+  while (currentUrl && evaluatedCards < targetLimit && page <= MAX_PAGES) {
     if (page > 1) {
       console.log(`  [CRIOLLASX] Crawling next page (${page}): ${currentUrl}`);
-      await sleep(1200);
+      await sleepFn(1200);
     }
 
-    const catalogRes = await safeFetch(currentUrl, { timeout: 15000 });
+    const catalogRes = await fetchFn(currentUrl, { timeout: 15000 });
     if (catalogRes.isChallenge) {
       console.warn(`  [CRIOLLASX] Cloudflare challenge encountered on: ${currentUrl}`);
-      if (items.length > 0) break;
-      const challengeList = [];
-      challengeList.isChallenge = true;
-      challengeList.challengeReason = catalogRes.challengeReason || 'Cloudflare challenge active';
-      return challengeList;
+      if (items.length > 0 || evaluatedCards > 0) break;
+      return createFailedScrapeList({
+        isChallenge: true,
+        challengeReason: catalogRes.challengeReason || 'Cloudflare challenge active'
+      });
     }
 
     if (!catalogRes.ok || typeof catalogRes.data !== 'string') {
-      console.warn(`  [CRIOLLASX] Failed fetching catalog: HTTP ${catalogRes.status}`);
-      break;
+      const reason = catalogRes.isTimeout
+        ? 'Request timeout fetching catalog'
+        : `HTTP ${catalogRes.status || 0} fetching catalog`;
+      console.warn(`  [CRIOLLASX] Failed fetching catalog: ${reason}`);
+      if (items.length > 0 || evaluatedCards > 0) break;
+      return createFailedScrapeList({ httpError: reason });
     }
 
     const { candidates, nextPageUrl } = parseCriollasxCatalogCards(catalogRes.data, currentUrl, category);
     if (candidates.length === 0) break;
 
-    let inspectedOnPage = 0;
+    let fetchedDetails = 0;
     for (const candidate of candidates) {
-      if (items.length >= targetLimit || inspectedOnPage >= targetLimit * 2) break;
+      if (evaluatedCards >= targetLimit) break;
+      if (seenPostUrls.has(candidate.postUrl)) continue;
+      seenPostUrls.add(candidate.postUrl);
+      evaluatedCards++;
 
       const normTitle = candidate.title.toLowerCase();
       if (
         (candidate.thumbnail_url && known.existingThumbs.has(candidate.thumbnail_url)) ||
         known.existingTitles.has(normTitle)
       ) {
+        skippedKnown++;
         continue;
       }
 
-      inspectedOnPage++;
-      if (inspectedOnPage > 1) {
-        await sleep(900);
+      fetchedDetails++;
+      if (fetchedDetails > 1) {
+        await sleepFn(900);
       }
 
-      const detailRes = await safeFetch(candidate.postUrl, { timeout: 15000 });
+      const detailRes = await fetchFn(candidate.postUrl, { timeout: 15000 });
       if (detailRes.isChallenge) {
         console.warn(`  [CRIOLLASX] Challenge encountered on detail page: ${candidate.postUrl}`);
         continue;
@@ -263,10 +282,11 @@ export async function scrapeCriollasX(source, limit = 10, options = {}) {
       );
     }
 
-    if (items.length >= targetLimit) break;
+    if (evaluatedCards >= targetLimit) break;
     currentUrl = nextPageUrl;
     page++;
   }
 
+  console.log(`  [CRIOLLASX] Evaluated ${evaluatedCards} top post(s): ${items.length} new candidate(s), ${skippedKnown} already in catalog`);
   return items;
 }

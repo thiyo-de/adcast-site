@@ -11,7 +11,8 @@ const rootDir = path.resolve(__dirname, '..');
 import {
   extractCriollasxTags,
   parseCriollasxCatalogCards,
-  extractCriollasxEmbedUrl
+  extractCriollasxEmbedUrl,
+  scrapeCriollasX
 } from '../adcast-sync-engine/src/scrapers/criollasxScraper.js';
 import { resolveSourceType } from '../adcast-sync-engine/src/scrapers/dispatchScraper.js';
 import { classifyAdultCategory, normalizeVideo } from '../adcast-sync-engine/src/utils/normalizer.js';
@@ -111,4 +112,75 @@ test('OnlyFans classification, source_type dispatch, Admin UI, discovery, and Vi
   const criollasIdx = discoverFn.indexOf("url.toLowerCase().includes('criollasx')");
   const rssIdx = discoverFn.indexOf('Check Linked Feed in HTML head');
   assert.ok(criollasIdx !== -1 && rssIdx !== -1 && criollasIdx < rssIdx, 'CriollasX check must precede WordPress RSS fallback');
+});
+
+test('scrapeCriollasX evaluates only top N catalog posts, skips known DB items before detail fetches, and surfaces HTTP 403', async () => {
+  const makeCard = (n) => `
+    <article class="thumb-block video-preview-item post-${1000 + n} category-onlyfans">
+      <a href="https://criollasx.com/video-${n}/" title="Video Number ${n}">
+        <img src="https://criollasx.com/wp-content/uploads/thumb-${n}.jpg" />
+      </a>
+      <span class="duration">12:00</span>
+    </article>
+  `;
+
+  const page1Html = `
+    <div class="videos-list">
+      ${Array.from({ length: 12 }, (_, idx) => makeCard(idx + 1)).join('')}
+    </div>
+    <a class="next page-numbers" href="https://criollasx.com/page/2/">Next</a>
+  `;
+  const page2Html = `
+    <div class="videos-list">
+      ${Array.from({ length: 15 }, (_, idx) => makeCard(idx + 13)).join('')}
+    </div>
+    <a class="next page-numbers" href="https://criollasx.com/page/3/">Next</a>
+  `;
+
+  const fetchedUrls = [];
+  const existingTitles = new Set(Array.from({ length: 10 }, (_, idx) => `video number ${idx + 1}`));
+  const existingThumbs = new Set();
+
+  const mockFetch = async (url) => {
+    fetchedUrls.push(url);
+    if (url === 'https://criollasx.com/') return { ok: true, status: 200, data: page1Html };
+    if (url === 'https://criollasx.com/page/2/') return { ok: true, status: 200, data: page2Html };
+    const m = url.match(/video-(\d+)\//);
+    const idNum = m ? m[1] : '0';
+    return {
+      ok: true,
+      status: 200,
+      data: `<iframe src="https://mega.nz/embed/file${idNum}#key${idNum}"></iframe>`
+    };
+  };
+
+  const results = await scrapeCriollasX(
+    { id: 'src-cx', url: 'https://criollasx.com/', category: 'Creator Leaks' },
+    20,
+    {
+      fetchFn: mockFetch,
+      sleepFn: async () => {},
+      knownLookups: { existingThumbs, existingTitles }
+    }
+  );
+
+  // Top 20 evaluated: 1-10 were known (skipped cleanly without detail fetches), 11-20 fetched -> 10 new videos
+  assert.equal(results.length, 10, 'Must fetch only remaining 10 unseen posts within top 20 window');
+  assert.equal(results[0].title, 'Video Number 11');
+  assert.equal(results[9].title, 'Video Number 20');
+  assert.ok(!fetchedUrls.includes('https://criollasx.com/page/3/'), 'Must stop once top 20 cards are evaluated');
+  assert.ok(!fetchedUrls.includes('https://criollasx.com/video-1/'), 'Known video detail pages must be skipped');
+  assert.ok(!fetchedUrls.includes('https://criollasx.com/video-21/'), 'Posts beyond top 20 window must not be fetched');
+
+  const blocked = await scrapeCriollasX(
+    { id: 'src-cx', url: 'https://criollasx.com/', category: 'Creator Leaks' },
+    20,
+    {
+      fetchFn: async () => ({ ok: false, status: 403, data: null }),
+      sleepFn: async () => {},
+      knownLookups: { existingThumbs: new Set(), existingTitles: new Set() }
+    }
+  );
+  assert.equal(blocked.length, 0);
+  assert.equal(blocked.httpError, 'HTTP 403 fetching catalog');
 });

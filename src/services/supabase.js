@@ -1010,5 +1010,74 @@ export const api = {
         message: 'Could not contact discovery service. Check serverless functions or specify type manually.'
       };
     }
+  },
+
+  async getSyncStatus({ correlationId = '', runId = '', includeLogs = true } = {}) {
+    const session = await auth.getSession();
+    const token = session?.access_token;
+    const params = new URLSearchParams();
+    if (correlationId) params.set('correlation_id', correlationId);
+    if (runId) params.set('run_id', String(runId));
+    params.set('include_logs', String(Boolean(includeLogs)));
+
+    try {
+      const response = await fetch(`/.netlify/functions/sync-status?${params.toString()}`, {
+        method: 'GET',
+        cache: 'no-store',
+        headers: {
+          ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+        }
+      });
+
+      const result = await response.json().catch(() => ({}));
+      if (response.status === 401 || response.status === 403) {
+        return {
+          ok: false,
+          status: 'unauthorized',
+          message: result.message || 'Admin authorization required to view live sync logs.'
+        };
+      }
+      if (response.status === 404 || response.status === 501) {
+        return {
+          ok: false,
+          status: 'unconfigured',
+          message: result.message || 'Serverless sync-status endpoint is unconfigured on this host.'
+        };
+      }
+      if (!response.ok) {
+        return {
+          ok: false,
+          status: 'error',
+          message: result.message || `GitHub sync status check failed (HTTP ${response.status})`
+        };
+      }
+
+      return result;
+    } catch (err) {
+      return {
+        ok: false,
+        status: 'error',
+        message: err.message || 'Failed to contact sync-status endpoint.'
+      };
+    }
+  },
+
+  async getRecentSyncedVideos({ sinceIso, limit = 15 } = {}) {
+    const supabase = getSupabaseClient();
+    if (!supabase || !sinceIso) return [];
+
+    try {
+      const { data, error } = await supabase
+        .from('videos')
+        .select('id, title, category, source_name, embed_url, created_at, health_state')
+        .gte('created_at', sinceIso)
+        .order('created_at', { ascending: false })
+        .limit(limit);
+
+      if (error || !Array.isArray(data)) return [];
+      return data;
+    } catch {
+      return [];
+    }
   }
 };

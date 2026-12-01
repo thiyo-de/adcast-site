@@ -291,6 +291,17 @@ export async function processSource(source) {
       return { ok: false, isChallenge: true, reason: scrapedVideos.challengeReason };
     }
 
+    if (scrapedVideos.httpError) {
+      console.warn(`    \x1b[31m[FETCH FAILED]\x1b[0m Source "${source.name}" returned: ${scrapedVideos.httpError}`);
+      if (source.id) {
+        await db
+          .from('crawler_sources')
+          .update({ access_state: `error: ${String(scrapedVideos.httpError).slice(0, 100)}` })
+          .eq('id', source.id);
+      }
+      return { ok: false, error: scrapedVideos.httpError };
+    }
+
     console.log(`    Discovered ${scrapedVideos.length} candidate stream(s)`);
 
     let syncResult = { inserted: 0, skipped: 0, duplicates: 0, blockedBySuppression: 0, invalid: 0 };

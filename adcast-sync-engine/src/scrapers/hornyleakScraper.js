@@ -33,8 +33,14 @@ export async function scrapeHornyLeak(source, limit = 15) {
       return res;
     }
     if (!response.ok || !response.data) {
-      console.warn(`  [HORNYLEAK] Failed fetching catalog: HTTP ${response.status}`);
-      break;
+      const reason = response.isTimeout
+        ? 'Request timeout fetching catalog'
+        : `HTTP ${response.status || 0} fetching catalog`;
+      console.warn(`  [HORNYLEAK] Failed fetching catalog: ${reason}`);
+      if (items.length > 0) break;
+      const errList = [];
+      errList.httpError = reason;
+      return errList;
     }
 
     const $ = cheerio.load(response.data);

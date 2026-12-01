@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-const SEARCH_CRAWLER_UA = /(googlebot|yandex|bingbot|duckduckbot|baiduspider|slurp|petalbot|applebot|semrushbot|ahrefsbot)/i;
+const SEARCH_CRAWLER_UA = /(googlebot|google-inspectiontool|googleother|adsbot-google|yandex|bingbot|duckduckbot|baiduspider|slurp|petalbot|applebot|semrushbot|ahrefsbot)/i;
 export function isSearchCrawler() {
   return typeof navigator !== 'undefined' && SEARCH_CRAWLER_UA.test(navigator.userAgent || '');
 }
