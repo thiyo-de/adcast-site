@@ -43,15 +43,23 @@ export default function Navbar({
   return (
     <header className="sticky top-0 z-40 w-full glass-panel border-b">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3 sm:gap-4">
-        {/* Brand Logo (Clean, no overglow) */}
-        <div
-          onClick={onNavigateHome}
-          className="flex items-center gap-2.5 cursor-pointer group shrink-0"
+        {/* Unified Brand Logo & Text Home Link Container */}
+        <a
+          href="/"
+          onClick={(e) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+            e.preventDefault();
+            if (typeof onNavigateHome === 'function') {
+              onNavigateHome();
+            }
+          }}
+          aria-label="HornyLeaks Home"
+          className="inline-flex items-center gap-2.5 py-1.5 min-h-[44px] cursor-pointer group shrink-0 focus:outline-none"
         >
-          <div className="w-9 h-9 rounded-xl overflow-hidden shadow-md shadow-rose-600/20 group-hover:scale-105 transition-all shrink-0">
-            <img src="/icon.png" alt="HornyLeaks" className="w-full h-full object-cover" />
+          <div className="w-9 h-9 rounded-xl overflow-hidden shrink-0 transition-transform duration-200 group-hover:scale-105">
+            <img src="/icon.png" alt="" className="w-full h-full object-cover" />
           </div>
-          <div>
+          <div className="leading-tight">
             <div className="flex items-center gap-2">
               <span className="text-lg font-black tracking-tight text-slate-900 dark:text-white flex items-center">
                 Horny<span className="text-rose-500">Leaks</span>
@@ -66,7 +74,7 @@ export default function Navbar({
               {isAdmin ? 'Management Console' : 'Free Video Streams'}
             </span>
           </div>
-        </div>
+        </a>
 
         {/* Desktop Search Bar (Glassmorphic) - Hidden in Admin */}
         {!isAdmin && (

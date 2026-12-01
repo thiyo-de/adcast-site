@@ -319,6 +319,30 @@ export default function App() {
     navigate('watch', id, false, videoObj);
   };
 
+  const handleNavigateHome = () => {
+    lastHomeScrollY.current = 0;
+    const filtersUnchanged =
+      selectedCategory === 'All' &&
+      !debouncedSearch &&
+      !searchQuery &&
+      sortBy === 'newest';
+    const wasNotFirstPage = page !== 1;
+
+    setSelectedCategory('All');
+    setSearchQuery('');
+    setDebouncedSearch('');
+    setSortBy('newest');
+    setPage(1);
+    navigate('home');
+
+    if (filtersUnchanged && wasNotFirstPage) {
+      fetchVideosPage(1, false);
+    }
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
   const handleBookmarkToggle = (id) => {
     const updated = store.toggleBookmark(id);
     setBookmarks(updated);
@@ -347,7 +371,7 @@ export default function App() {
         onSearchChange={handleSearchChange}
         onOpenBookmarks={() => setIsBookmarksOpen(true)}
         bookmarkCount={bookmarks.length}
-        onNavigateHome={() => navigate('home')}
+        onNavigateHome={handleNavigateHome}
         isDevMode={isDevMode}
         onToggleDevMode={handleToggleDevMode}
         theme={theme}
@@ -482,9 +506,17 @@ export default function App() {
 
           <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
             <div>
-              <span className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
+              <a
+                href="/"
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                  e.preventDefault();
+                  handleNavigateHome();
+                }}
+                className="inline-flex items-center gap-1.5 text-sm font-extrabold text-slate-900 dark:text-white hover:opacity-90 transition-opacity"
+              >
                 Horny<span className="text-rose-500">Leaks</span>
-              </span>
+              </a>
               <p className="text-[11px] text-slate-400 mt-1">
                 Curated public video media index. No files hosted on local servers.
               </p>

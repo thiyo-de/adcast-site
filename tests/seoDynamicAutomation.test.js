@@ -191,4 +191,10 @@ test('seo.js sets per-route canonicals and brand default image, and static HTML/
 
   const watchPage = fs.readFileSync(path.join(rootDir, 'src/pages/Watch.jsx'), 'utf8');
   assert.ok(watchPage.includes('const slugPath = buildWatchPath(found)'), 'Watch page must auto-upgrade plain watch URLs to keyword slug');
+
+  const navbar = fs.readFileSync(path.join(rootDir, 'src/components/Navbar.jsx'), 'utf8');
+  assert.ok(navbar.includes('href="/"') && navbar.includes('aria-label="HornyLeaks Home"'), 'Navbar brand logo and text must share one <a href="/"> home container');
+
+  const appFile = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
+  assert.ok(appFile.includes('handleNavigateHome'), 'App must reset filters/page back to / on home brand click');
 });
