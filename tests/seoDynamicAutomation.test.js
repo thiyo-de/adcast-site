@@ -47,6 +47,7 @@ test('buildSitemapXml builds escaped Video XML sitemap excluding quarantined/ina
       id: 'vid-1',
       title: 'Action & Drama <HD>',
       thumbnail_url: 'https://cdn.example.com/thumb.jpg?a=1&b=2',
+      embed_url: 'https://www.hornyleak.tv/embed/33794/?a=1&b=2',
       duration_seconds: 900,
       category: 'Movies',
       tags: ['action', 'tamil'],
@@ -57,9 +58,29 @@ test('buildSitemapXml builds escaped Video XML sitemap excluding quarantined/ina
       created_at: '2026-11-30T10:00:00Z'
     },
     {
+      id: 'vid-direct',
+      title: 'Direct MP4 Clip',
+      thumbnail_url: 'https://cdn.example.com/mp4.jpg',
+      embed_url: 'https://cdn.example.com/video.mp4',
+      duration_seconds: 320,
+      category: 'Trending',
+      is_active: true,
+      health_state: 'healthy'
+    },
+    {
+      id: 'vid-no-media',
+      title: 'Fallback Same Loc Guard',
+      thumbnail_url: 'https://cdn.example.com/fallback.jpg',
+      embed_url: 'https://hornyleaks.site/watch/fallback-same-loc-guard--vid-no-media',
+      category: 'Amateur',
+      is_active: true,
+      health_state: 'healthy'
+    },
+    {
       id: 'vid-dead',
       title: 'Broken Video',
       thumbnail_url: 'https://cdn.example.com/dead.jpg',
+      embed_url: 'https://www.hornyleak.tv/embed/999/',
       category: 'Hardcore',
       is_active: false,
       health_state: 'quarantined'
@@ -71,6 +92,11 @@ test('buildSitemapXml builds escaped Video XML sitemap excluding quarantined/ina
   assert.ok(xml.includes('<loc>https://hornyleaks.site/watch/action-drama-hd--vid-1</loc>'));
   assert.ok(xml.includes('<loc>https://hornyleaks.site/?category=Movies</loc>'));
   assert.ok(xml.includes('<video:title>Action &amp; Drama &lt;HD&gt;</video:title>'));
+  assert.ok(xml.includes('<video:player_loc>https://www.hornyleak.tv/embed/33794/?a=1&amp;b=2</video:player_loc>'));
+  assert.ok(!xml.includes('<video:player_loc>https://hornyleaks.site/watch/'), 'player_loc must never equal HTML watch landing page');
+  assert.ok(xml.includes('<video:content_loc>https://cdn.example.com/video.mp4</video:content_loc>'));
+  assert.ok(xml.includes('<loc>https://hornyleaks.site/watch/fallback-same-loc-guard--vid-no-media</loc>'));
+  assert.ok(!xml.includes('<video:title>Fallback Same Loc Guard</video:title>'), 'Video block must be omitted if media URL matches landing loc');
   assert.ok(xml.includes('<video:rating>4.8</video:rating>'));
   assert.ok(xml.includes('<video:duration>900</video:duration>'));
   assert.ok(xml.includes('<video:family_friendly>no</video:family_friendly>'));

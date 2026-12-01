@@ -30,6 +30,28 @@ function isValidHttpUrl(url) {
   return typeof url === 'string' && /^https?:\/\//i.test(url.trim());
 }
 
+function isDirectMediaUrl(url) {
+  return Boolean(isValidHttpUrl(url) && /\.(mp4|m3u8|webm)(\?.*)?$/i.test(url.trim()));
+}
+
+function resolveVideoMediaTagXml(video, watchUrl) {
+  const candidates = [video?.stream_url, video?.embed_url]
+    .map((u) => (typeof u === 'string' ? u.trim() : ''))
+    .filter((u) => isValidHttpUrl(u) && u !== watchUrl);
+
+  const directUrl = candidates.find(isDirectMediaUrl);
+  if (directUrl) {
+    return `      <video:content_loc>${escapeXml(directUrl)}</video:content_loc>`;
+  }
+
+  const embedUrl = candidates[0];
+  if (embedUrl) {
+    return `      <video:player_loc>${escapeXml(embedUrl)}</video:player_loc>`;
+  }
+
+  return '';
+}
+
 export function buildSitemapXml(videos = [], siteOrigin = DEFAULT_SITE_URL) {
   const origin = siteOrigin.replace(/\/+$/, '');
   const nowIso = new Date().toISOString();
@@ -77,6 +99,16 @@ export function buildSitemapXml(videos = [], siteOrigin = DEFAULT_SITE_URL) {
       const pubDate = v.created_at ? new Date(v.created_at).toISOString() : nowIso;
       const ratingNum = typeof v.rating === 'number' && v.rating > 0 ? Math.min(5, Math.max(0, v.rating / 20)) : 4.8;
       const viewsNum = typeof v.views === 'number' && v.views >= 0 ? Math.floor(v.views) : 0;
+      const mediaTagXml = resolveVideoMediaTagXml(v, watchUrl);
+
+      if (!mediaTagXml) {
+        return `  <url>
+    <loc>${escapeXml(watchUrl)}</loc>
+    <lastmod>${escapeXml(pubDate)}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+  </url>`;
+      }
 
       const tagsXml = (Array.isArray(v.tags) ? v.tags : [])
         .slice(0, 12)
@@ -93,7 +125,7 @@ export function buildSitemapXml(videos = [], siteOrigin = DEFAULT_SITE_URL) {
       <video:thumbnail_loc>${escapeXml(thumbUrl)}</video:thumbnail_loc>
       <video:title>${escapeXml(v.title)}</video:title>
       <video:description>${escapeXml(description)}</video:description>
-      <video:player_loc>${escapeXml(watchUrl)}</video:player_loc>
+${mediaTagXml}
       <video:duration>${durationSec}</video:duration>
       <video:rating>${ratingNum.toFixed(1)}</video:rating>
       <video:view_count>${viewsNum}</video:view_count>
@@ -129,7 +161,7 @@ async function fetchActiveVideosFromSupabase() {
   for (let offset = 0; offset < 5000; offset += pageSize) {
     const endpoint =
       `${supabaseUrl}/rest/v1/videos` +
-      `?select=id,title,thumbnail_url,duration,duration_seconds,category,tags,views,rating,quality,created_at,is_active,health_state,publication_state` +
+      `?select=id,title,embed_url,thumbnail_url,duration,duration_seconds,category,tags,views,rating,quality,created_at,is_active,health_state,publication_state` +
       `&and=(or(is_active.eq.true,is_active.is.null),or(publication_state.eq.published,publication_state.is.null),or(health_state.neq.quarantined,health_state.is.null))` +
       `&order=created_at.desc` +
       `&limit=${pageSize}&offset=${offset}`;
