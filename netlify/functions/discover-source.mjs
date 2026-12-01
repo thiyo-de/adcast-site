@@ -287,6 +287,20 @@ export default async (req, context) => {
       });
     }
 
+    // Check Dedicated CriollasX (before WordPress generic /feed/ detection)
+    if (url.toLowerCase().includes('criollasx') || textData.includes('thumb-block video-preview-item')) {
+      return new Response(JSON.stringify({
+        ok: true,
+        detectedType: 'criollasx',
+        recommendedUrl: url,
+        confidence: 'high',
+        details: { message: 'Matched dedicated CriollasX OnlyFans/Latina video platform.' }
+      }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+
     // Check Dedicated HornyLeak
     if (url.includes('hornyleak') || textData.includes('hornyleak.tv/embed')) {
       return new Response(JSON.stringify({

@@ -5,6 +5,7 @@ import { scrapeFeed } from './scrapers/feedParser.js';
 import { scrapeHtml } from './scrapers/htmlCrawler.js';
 import { scrapeHornyLeak } from './scrapers/hornyleakScraper.js';
 import { scrapeMyDesi } from './scrapers/mydesiScraper.js';
+import { scrapeCriollasX } from './scrapers/criollasxScraper.js';
 
 /**
  * Autonomous Source Discovery Engine
@@ -92,7 +93,24 @@ export async function discoverSource(targetUrl) {
     const $ = cheerio.load(rawData);
     const pageTitle = $('title').first().text().trim() || new URL(url).hostname;
 
-    // 4a. Check HTML <head> for linked MRSS/RSS feeds
+    // 4a. Known Platform Match: CriollasX (must run before WordPress generic RSS /feed/ detection)
+    if (url.toLowerCase().includes('criollasx') || $('.thumb-block.video-preview-item').length > 0) {
+      try {
+        const sample = await scrapeCriollasX({ url, category: 'Creator Leaks' }, 3);
+        if (sample && sample.length > 0) {
+          return {
+            ok: true,
+            detectedType: 'criollasx',
+            recommendedUrl: url,
+            confidence: 'high',
+            sampleItems: sample.slice(0, 3),
+            details: { title: pageTitle, message: 'Matched dedicated CriollasX video catalog.' }
+          };
+        }
+      } catch (e) {}
+    }
+
+    // 4b. Check HTML <head> for linked MRSS/RSS feeds
     const feedLink = $('link[type*="rss+xml"], link[type*="atom+xml"], link[rel="alternate"][type*="xml"]').first().attr('href');
     if (feedLink) {
       try {

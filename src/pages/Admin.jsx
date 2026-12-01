@@ -17,6 +17,7 @@ const ADAPTER_TYPE_OPTIONS = [
   { value: 'json_api', label: 'JSON API (Fastest)', icon: 'ri-code-s-slash-line' },
   { value: 'mrss_feed', label: 'MRSS / RSS Feed (Standard)', icon: 'ri-rss-line' },
   { value: 'hornyleak', label: 'HornyLeak Platform', icon: 'ri-shield-flash-line' },
+  { value: 'criollasx', label: 'CriollasX Platform', icon: 'ri-vip-crown-line' },
   { value: 'html_scrape', label: 'HTML Web Crawler', icon: 'ri-spider-line' },
 ];
 

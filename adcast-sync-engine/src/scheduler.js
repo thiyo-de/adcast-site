@@ -1,9 +1,5 @@
 import { getDbClient, getActiveSources, syncVideosToDb, updateSourceLastSynced } from './db.js';
-import { scrapeHornyLeak } from './scrapers/hornyleakScraper.js';
-import { scrapeMyDesi } from './scrapers/mydesiScraper.js';
-import { scrapeJsonApi } from './scrapers/jsonApiScraper.js';
-import { scrapeFeed } from './scrapers/feedParser.js';
-import { scrapeHtml } from './scrapers/htmlCrawler.js';
+import { dispatchScraper } from './scrapers/dispatchScraper.js';
 import { sleep } from './utils/userAgents.js';
 import { config } from './config.js';
 
@@ -282,19 +278,7 @@ export async function processSource(source) {
 
   let scrapedVideos = [];
   try {
-    if (source.type === 'mydesi' || (source.url && source.url.includes('mydesi'))) {
-      scrapedVideos = await scrapeMyDesi(source, limit);
-    } else if (source.type === 'hornyleak' || (source.url && source.url.includes('hornyleak'))) {
-      scrapedVideos = await scrapeHornyLeak(source, limit);
-    } else if (source.type === 'json_api') {
-      scrapedVideos = await scrapeJsonApi(source, limit);
-    } else if (source.type === 'mrss_feed' || source.type === 'rss_feed') {
-      scrapedVideos = await scrapeFeed(source, limit);
-    } else if (source.type === 'html_scrape') {
-      scrapedVideos = await scrapeHtml(source, limit);
-    } else {
-      scrapedVideos = await scrapeHornyLeak(source, limit);
-    }
+    scrapedVideos = await dispatchScraper(source, limit);
 
     if (scrapedVideos.isChallenge) {
       console.warn(`    \x1b[33m[CHALLENGE DETECTED]\x1b[0m Source "${source.name}" encountered bot challenge (${scrapedVideos.challengeReason})`);

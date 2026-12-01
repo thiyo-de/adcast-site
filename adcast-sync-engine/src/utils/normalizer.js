@@ -110,6 +110,11 @@ export function classifyAdultCategory(title = '', tags = [], fallback = 'Indian 
     return 'Indian Leaks';
   }
 
+  // OnlyFans / Creator Leaks detection
+  if (/onlyfans|fansly|patreon|creator\s*leak|vip/i.test(text)) {
+    return 'Creator Leaks';
+  }
+
   // 1. Hardcore
   if (/threesome|creampie|bbc|bdsm|facial|asshole|pounded|smashed|banged|anal|gangbang|deepthroat|rough|orgy|cum/i.test(text)) {
     return 'Hardcore';
