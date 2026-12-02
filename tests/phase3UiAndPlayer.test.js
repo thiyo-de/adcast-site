@@ -15,6 +15,7 @@ test('VideoPlayer fixes spinner border-[3px], isolate stacking, retry resolution
   assert.ok(playerSrc.includes('relative isolate w-full aspect-video'));
   assert.ok(playerSrc.includes('await triggerStreamResolve();'));
   assert.ok(playerSrc.includes('hls.js'));
+  assert.ok(!playerSrc.includes('sandbox="allow-scripts'), 'Embed iframe must omit sandbox so hosts like Streamtape do not self-block');
 });
 
 test('Home Sort menu avoids Navbar z-30 trap and Cinema Mode scopes z-50 to player only', () => {

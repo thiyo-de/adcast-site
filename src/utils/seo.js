@@ -306,6 +306,11 @@ export function resetDefaultSEO() {
 }
 
 const STATIC_ROUTE_META = {
+  admin: {
+    title: `Admin Console | ${SITE_NAME}`,
+    description: 'Administrator management console for HornyLeaks.',
+    robots: 'noindex, nofollow'
+  },
   dmca: {
     title: `DMCA & Content Removal Policy | ${SITE_NAME}`,
     description: 'Submit formal DMCA intellectual property removal requests for third-party embeds indexed on HornyLeaks.'
@@ -328,7 +333,7 @@ export function setStaticRouteSEO(routeKey) {
   const canonicalUrl = `${origin}/${routeKey}`;
 
   document.title = meta.title;
-  setMetaTag('meta[name="robots"]', 'name', 'robots', 'index, follow');
+  setMetaTag('meta[name="robots"]', 'name', 'robots', meta.robots || 'index, follow');
   setMetaTag('meta[name="description"]', 'name', 'description', meta.description);
   setLinkTag('canonical', canonicalUrl);
   setMetaTag('meta[property="og:title"]', 'property', 'og:title', meta.title);

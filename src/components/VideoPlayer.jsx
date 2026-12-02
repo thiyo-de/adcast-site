@@ -563,7 +563,6 @@ export default function VideoPlayer({ video, onEnded }) {
               allowFullScreen
               className="w-full h-full border-0 bg-black block overflow-hidden"
               style={{ overflow: 'hidden', border: 'none', display: 'block', width: '100%', height: '100%' }}
-              sandbox="allow-scripts allow-same-origin allow-forms allow-presentation allow-popups allow-popups-to-escape-sandbox"
             />
           )}
         </>

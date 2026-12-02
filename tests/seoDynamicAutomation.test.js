@@ -13,7 +13,8 @@ import {
   buildWatchPath,
   extractVideoIdFromParam,
   updateVideoSEO,
-  resetDefaultSEO
+  resetDefaultSEO,
+  setStaticRouteSEO
 } from '../src/utils/seo.js';
 import { buildSitemapXml } from '../netlify/functions/sitemap.mjs';
 import {
@@ -194,6 +195,13 @@ test('seo.js sets per-route canonicals and brand default image, and static HTML/
   assert.equal(metaStore['og:image'].getAttribute('content'), 'https://hornyleaks.site/icon.png');
   assert.equal(metaStore.robots.getAttribute('content'), 'index, follow');
   assert.match(globalThis.document.title, /Trending Full Movies/i);
+
+  setStaticRouteSEO('admin');
+  assert.equal(globalThis.document.title, 'Admin Console | HornyLeaks');
+  assert.equal(metaStore.robots.getAttribute('content'), 'noindex, nofollow');
+  assert.equal(linkStore.canonical.getAttribute('href'), 'https://hornyleaks.site/admin');
+  resetDefaultSEO();
+  assert.equal(metaStore.robots.getAttribute('content'), 'index, follow');
   const websiteLd = JSON.parse(metaStore['adcast-jsonld-website'].textContent);
   assert.equal(websiteLd['@type'], 'WebSite');
   assert.equal(websiteLd.name, 'HornyLeaks');

@@ -308,7 +308,7 @@ export default function App() {
   }, [page, selectedCategory, sortBy, debouncedSearch, currentView]);
 
   useEffect(() => {
-    if (currentView === 'dmca' || currentView === 'terms' || currentView === 'privacy') {
+    if (currentView === 'admin' || currentView === 'dmca' || currentView === 'terms' || currentView === 'privacy') {
       setStaticRouteSEO(currentView);
     }
   }, [currentView]);

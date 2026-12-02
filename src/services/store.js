@@ -254,7 +254,7 @@ const STORAGE_KEYS = {
   ADMIN_AUTH: 'adcast_admin_session'
 };
 
-// Authentic Platform Seed Videos (Tamil Movies, HornyLeaks, MyDesiFun)
+// Authentic Platform Seed Videos (Tamil Movies, HornyLeaks)
 const SEED_VIDEOS = [
   {
     id: 'vid-movie-aot-2026',
@@ -323,23 +323,6 @@ const SEED_VIDEOS = [
     likes: 91,
     is_featured: true,
     created_at: '2026-11-23T07:33:02.000Z'
-  },
-  {
-    id: 'vid-desi-32a0ff20',
-    title: 'Sexy Desi Babe Hard Fucking Collection',
-    embed_url: 'https://vidserv.cc/sdxasD.mp4',
-    thumbnail_url: 'https://mydesi.thumbserv.cc/BeFunky-collage-2-9.jpg',
-    duration: '10:00',
-    durationMinutes: 10,
-    duration_seconds: 600,
-    category: 'Indian Leaks',
-    quality: '1080p',
-    rating: 96,
-    tags: ['indian leaks', 'desi', 'mms', 'babe'],
-    views: 26590,
-    likes: 310,
-    is_featured: true,
-    created_at: '2026-11-21T07:45:32.269Z'
   },
   {
     id: 'vid-hl-33857',
