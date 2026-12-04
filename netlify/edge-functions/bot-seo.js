@@ -137,7 +137,7 @@ export function renderWatchBotHtml(video, origin = SITE_ORIGIN) {
     embedUrl: video.embed_url || canonicalUrl,
     keywords,
     genre: category,
-    isFamilyFriendly: false,
+    isFamilyFriendly: category === 'Movies',
     interactionStatistic: {
       '@type': 'InteractionCounter',
       interactionType: { '@type': 'WatchAction' },
@@ -163,8 +163,7 @@ export function renderWatchBotHtml(video, origin = SITE_ORIGIN) {
   <title>${escapeHtml(title)}</title>
   <meta name="description" content="${escapeHtml(description)}" />
   <meta name="keywords" content="${escapeHtml(keywords)}" />
-  <meta name="robots" content="index, follow" />
-  <meta name="rating" content="RTA-5042-1996-1404-40-54-adult" />
+  <meta name="robots" content="index, follow" />${category === 'Movies' ? '' : '\n  <meta name="rating" content="RTA-5042-1996-1404-40-54-adult" />'}
   <link rel="canonical" href="${escapeHtml(canonicalUrl)}" />
   <meta property="og:type" content="video.other" />
   <meta property="og:site_name" content="HornyLeaks" />
@@ -255,7 +254,7 @@ export function renderCatalogBotHtml({ videos = [], category = 'All', page = 1, 
   const isEmptyExtraPage = page > 1 && (!Array.isArray(videos) || videos.length === 0);
   const canonicalUrl = buildCategoryUrl(cleanOrigin, isSpecificCat ? category : 'All', page);
 
-  const baseMeta = getCatalogSeoMeta(isSpecificCat ? category : 'All');
+  const baseMeta = getCatalogSeoMeta(isSpecificCat ? category : 'All', page);
   const title = cleanSearch ? `Search "${cleanSearch}" | HornyLeaks` : baseMeta.title;
   const description = cleanSearch ? `Search results for ${cleanSearch} on HornyLeaks.` : baseMeta.description;
   const keywords = baseMeta.keywords;
@@ -289,8 +288,7 @@ export function renderCatalogBotHtml({ videos = [], category = 'All', page = 1, 
   <title>${escapeHtml(title)}</title>
   <meta name="description" content="${escapeHtml(description)}" />
   <meta name="keywords" content="${escapeHtml(keywords)}" />
-  <meta name="robots" content="${robotsContent}" />
-  <meta name="rating" content="RTA-5042-1996-1404-40-54-adult" />
+  <meta name="robots" content="${robotsContent}" />${isSpecificCat && category === 'Movies' ? '' : '\n  <meta name="rating" content="RTA-5042-1996-1404-40-54-adult" />'}
   <link rel="canonical" href="${escapeHtml(canonicalUrl)}" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="${escapeHtml(SITE_NAME)}" />

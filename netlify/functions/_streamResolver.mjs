@@ -1,6 +1,8 @@
 import { isAllowedHost, ssrfSafeFetch, validateUrlDns } from './_ssrf.mjs';
 
 export const ALLOWED_STREAM_HOSTS = ['hornyleak.tv', 'onestream.today', 'mydesi.fun'];
+// CDN hosts (and htag= signed URLs) that IP-lock tokens to the resolver IP; fall back to client iframe so viewer IP matches
+const IP_LOCKED_MEDIA_HOSTS = /(?:^|\.)(?:mvbytes|cinebytes|southbytes)\.xyz$/i;
 
 const MYDESI_STREAM_MAP = {
   'horny-gf-eye-rolling-orgasm-fuck-update': 'https://vidserv.cc/sdfsd.mp4',
@@ -193,6 +195,20 @@ export async function resolveStreamTarget(targetUrl, options = {}) {
           clearTimeout(timer);
         }
       } catch {}
+    }
+
+    let isIpLockedHost = false;
+    try {
+      const parsedFinal = new URL(finalStreamUrl);
+      isIpLockedHost = parsedFinal.searchParams.has('htag') || IP_LOCKED_MEDIA_HOSTS.test(parsedFinal.hostname.toLowerCase());
+    } catch {}
+
+    if (isIpLockedHost) {
+      return {
+        status: 200,
+        cacheControl: 'public, max-age=300',
+        body: { ok: true, embedUrl: parsedTarget.href }
+      };
     }
 
     return {

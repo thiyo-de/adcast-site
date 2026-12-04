@@ -134,7 +134,7 @@ ${mediaTagXml}
       <video:rating>${ratingNum.toFixed(1)}</video:rating>
       <video:view_count>${viewsNum}</video:view_count>
       <video:publication_date>${escapeXml(pubDate)}</video:publication_date>
-      <video:family_friendly>no</video:family_friendly>
+      <video:family_friendly>${category === 'Movies' ? 'yes' : 'no'}</video:family_friendly>
       <video:category>${escapeXml(category)}</video:category>
 ${tagsXml}
     </video:video>

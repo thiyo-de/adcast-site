@@ -243,7 +243,7 @@ export function updateVideoSEO(video) {
     'embedUrl': playerEmbedUrl,
     'keywords': combinedKeywords,
     'genre': video.category || 'Adult Entertainment',
-    'isFamilyFriendly': false,
+    'isFamilyFriendly': isMainstreamMovies,
     'interactionStatistic': {
       '@type': 'InteractionCounter',
       'interactionType': { '@type': 'WatchAction' },
@@ -283,7 +283,7 @@ export function resetDefaultSEO() {
   const canonicalQuery = canonicalParams.toString();
   const canonicalUrl = canonicalQuery ? `${origin}/?${canonicalQuery}` : `${origin}/`;
 
-  const { title, description, keywords } = getCatalogSeoMeta(activeCategory);
+  const { title, description, keywords } = getCatalogSeoMeta(activeCategory, activePage);
 
   document.title = title;
   setMetaTag('meta[name="robots"]', 'name', 'robots', searchTerm ? 'noindex, follow' : 'index, follow');

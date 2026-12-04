@@ -160,25 +160,45 @@ export const auth = {
 };
 
 // Unified Data Access API
+async function fetchAllActiveVideoRows(supabase, columns = '*', { orderByCreated = false } = {}) {
+  const PAGE_SIZE = 1000;
+  const MAX_ROWS = 25000;
+  const rows = [];
+
+  for (let offset = 0; offset < MAX_ROWS; offset += PAGE_SIZE) {
+    let query = supabase
+      .from('videos')
+      .select(columns)
+      .or('is_active.eq.true,is_active.is.null')
+      .or('publication_state.eq.published,publication_state.is.null');
+
+    if (orderByCreated) {
+      query = query.order('created_at', { ascending: false });
+    }
+    if (typeof query.range === 'function') {
+      query = query.range(offset, offset + PAGE_SIZE - 1);
+    }
+
+    const { data, error } = await query;
+    if (error) {
+      throw error;
+    }
+    if (!Array.isArray(data) || data.length === 0) break;
+    rows.push(...data);
+    if (typeof query.range !== 'function' || data.length < PAGE_SIZE) break;
+  }
+
+  return rows;
+}
+
 export const api = {
   async getVideos() {
     const supabase = getSupabaseClient();
     if (!supabase) return store.getVideos();
 
     try {
-      const { data, error } = await supabase
-        .from('videos')
-        .select('*')
-        .or('is_active.eq.true,is_active.is.null')
-        .or('publication_state.eq.published,publication_state.is.null')
-        .order('created_at', { ascending: false });
-
-      if (error) {
-        console.warn('Supabase fetch failed, falling back to local cache:', error);
-        return store.getVideos();
-      }
       // Cloud database is authoritative: empty table returns [] without reviving SEED_VIDEOS
-      return data || [];
+      return await fetchAllActiveVideoRows(supabase, '*', { orderByCreated: true });
     } catch (err) {
       console.warn('Supabase fetch failed, using local store:', err);
       return store.getVideos();
@@ -431,15 +451,7 @@ export const api = {
     }
 
     try {
-      const { data, error } = await supabase
-        .from('videos')
-        .select('category')
-        .or('is_active.eq.true,is_active.is.null')
-        .or('publication_state.eq.published,publication_state.is.null');
-
-      if (error || !data) {
-        return computeCategoryCounts(store.getVideos());
-      }
+      const data = await fetchAllActiveVideoRows(supabase, 'category');
       return computeCategoryCounts(data);
     } catch {
       return computeCategoryCounts(store.getVideos());

@@ -55,29 +55,44 @@ export const CATEGORY_SEO_MAP = {
     keywords: 'amateur porn, homemade sex videos, couple leaks, real bedroom clips, pov sex, mature amateur, hornyleaks'
   },
   Movies: {
-    title: 'Watch Trending Full Movies & Uncensored Cinema | HornyLeaks',
+    title: 'Watch 2026 Tamil & Trending Full Movies Online | HornyLeaks',
     description:
-      'Stream trending full-length movies, viral feature releases, and uncut HD cinema online free with instant playback on HornyLeaks.',
-    keywords: 'trending movies, full movies online free, hd movies stream, viral cinema, watch online free, hornyleaks'
+      'Stream 2026 Tamil full movies, Kollywood new releases, and trending HD feature films online free with fast mobile & desktop playback on HornyLeaks.',
+    keywords:
+      'tamil movies 2026, 2026 tamil full movies watch online, kollywood hd movies, trending movies, full movies online free, hd movies stream, hornyleaks'
   }
 };
 
-export function getCatalogSeoMeta(category) {
+export function getCatalogSeoMeta(category, page = 1) {
+  let meta;
   if (category && category !== 'All') {
     const mapped = CATEGORY_SEO_MAP[category];
-    if (mapped) return mapped;
-    return {
+    meta = mapped || {
       title: `Free ${category} Videos & Viral Leaks | HornyLeaks`,
       description: `Watch free ${category} HD sex videos, viral leaks, and trending streams without limit on HornyLeaks.`,
       keywords: `${String(category).toLowerCase()}, ${DEFAULT_KEYWORDS}`
     };
+  } else {
+    meta = {
+      title: DEFAULT_TITLE,
+      description: DEFAULT_DESCRIPTION,
+      keywords: DEFAULT_KEYWORDS
+    };
   }
 
-  return {
-    title: DEFAULT_TITLE,
-    description: DEFAULT_DESCRIPTION,
-    keywords: DEFAULT_KEYWORDS
-  };
+  const pageNum = Math.floor(Number(page) || 1);
+  if (pageNum > 1) {
+    const pagedTitle = meta.title.includes(`| ${SITE_NAME}`)
+      ? meta.title.replace(`| ${SITE_NAME}`, `— Page ${pageNum} | ${SITE_NAME}`)
+      : `${meta.title} — Page ${pageNum}`;
+    return {
+      ...meta,
+      title: pagedTitle,
+      description: `${meta.description} (Page ${pageNum})`
+    };
+  }
+
+  return meta;
 }
 
 export function buildWebsiteJsonLd(origin = SITE_ORIGIN) {

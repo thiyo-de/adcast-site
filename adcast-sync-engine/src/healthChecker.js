@@ -26,6 +26,14 @@ const HEALTH_CONCURRENCY = Math.max(1, Number(process.env.HEALTH_CONCURRENCY) ||
 const PER_HOST_CONCURRENCY = Math.max(1, Number(process.env.HEALTH_PER_HOST_CONCURRENCY) || 2);
 const PER_HOST_GAP_MS = 180;
 
+function validateDirectMediaResponse(res) {
+  const contentType = String(res.headers?.['content-type'] || '').toLowerCase();
+  if (contentType.includes('text/html') || contentType.includes('application/xhtml') || contentType.includes('application/json')) {
+    return { isAlive: false, isTransient: false, isUnknown: false, retryable: false, reason: `Invalid media content-type (${contentType.split(';')[0]})` };
+  }
+  return { isAlive: true, isTransient: false, isUnknown: false, retryable: false, reason: null };
+}
+
 async function probeStreamOnce(embedUrl) {
   const isDirectMedia = /\.(mp4|m3u8|webm)(\?.*)?$/i.test(embedUrl);
   const fetchOptions = {
@@ -65,11 +73,7 @@ async function probeStreamOnce(embedUrl) {
 
   // Direct media streams: verify non-HTML media response on HTTP 200 or 206
   if (isDirectMedia && (res.status === 200 || res.status === 206)) {
-    const contentType = String(res.headers?.['content-type'] || '').toLowerCase();
-    if (contentType.includes('text/html') || contentType.includes('application/xhtml') || contentType.includes('application/json')) {
-      return { isAlive: false, isTransient: false, isUnknown: false, retryable: false, reason: `Invalid media content-type (${contentType.split(';')[0]})` };
-    }
-    return { isAlive: true, isTransient: false, isUnknown: false, retryable: false, reason: null };
+    return validateDirectMediaResponse(res);
   }
 
   // Check specific HTML title or header tags for removal notices
@@ -81,6 +85,48 @@ async function probeStreamOnce(embedUrl) {
     for (const sig of DEAD_SIGNATURES) {
       if (headline.includes(sig)) {
         return { isAlive: false, isTransient: false, isUnknown: false, retryable: false, reason: `Source Notice: "${sig}"` };
+      }
+    }
+
+    // Onestream movie wrapper pages return HTTP 200 even when the inner MP4 file is dead/HTML
+    if (/onestream\.today\/stream\/page\//i.test(embedUrl)) {
+      const innerMatch =
+        res.data.match(/https?:\/\/[^\s"'<>]*(?:download|open)\.php\?dl=[^\s"'<>]+/i) ||
+        res.data.match(/<source[^>]+src=["']([^"']+)["']/i);
+      const rawInnerUrl = innerMatch ? (innerMatch[1] || innerMatch[0]) : null;
+      if (!rawInnerUrl) {
+        return { isAlive: false, isTransient: false, isUnknown: false, retryable: false, reason: 'Onestream page missing media source' };
+      }
+
+      let resolvedInnerUrl = rawInnerUrl;
+      try {
+        resolvedInnerUrl = new URL(rawInnerUrl, embedUrl).href;
+      } catch {}
+
+      // Presigned CDN URLs (e.g. R2) sign GET only, so probe with Range GET and treat >5MB streams as live media
+      const mediaRes = await safeFetch(resolvedInnerUrl, {
+        timeout: 10000,
+        headers: { Range: 'bytes=0-1024', Referer: embedUrl }
+      });
+
+      if (mediaRes.isChallenge) {
+        return { isAlive: null, isTransient: true, isUnknown: true, retryable: false, reason: 'Inner stream challenge active' };
+      }
+      if (mediaRes.status === 429 || mediaRes.status === 403) {
+        return { isAlive: null, isTransient: true, isUnknown: true, retryable: false, reason: `Inner stream HTTP ${mediaRes.status}` };
+      }
+      // Some media CDNs ignore Range on GET and stream the full >5MB MP4; exceeding maxContentLength confirms live media
+      if (mediaRes.status === 0 && /maxContentLength/i.test(mediaRes.error || '')) {
+        return { isAlive: true, isTransient: false, isUnknown: false, retryable: false, reason: null };
+      }
+      if (mediaRes.isTimeout || mediaRes.status === 408 || mediaRes.status === 0 || mediaRes.status >= 500) {
+        return { isAlive: false, isTransient: false, isUnknown: false, retryable: true, reason: mediaRes.error || `Inner stream HTTP ${mediaRes.status}` };
+      }
+      if (mediaRes.status === 404 || mediaRes.status === 410) {
+        return { isAlive: false, isTransient: false, isUnknown: false, retryable: false, reason: `Inner stream HTTP ${mediaRes.status}` };
+      }
+      if (mediaRes.status === 200 || mediaRes.status === 206) {
+        return validateDirectMediaResponse(mediaRes);
       }
     }
   }
