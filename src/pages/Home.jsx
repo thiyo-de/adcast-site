@@ -29,7 +29,8 @@ export default function Home({
   searchQuery,
   onClearSearch,
   selectedCategory = 'All',
-  onSelectCategory
+  onSelectCategory,
+  featuredMovies = []
 }) {
   const [isSortOpen, setIsSortOpen] = useState(false);
   const [history, setHistory] = useState(() => store.getHistory());
@@ -53,6 +54,12 @@ export default function Home({
 
   // Server-paginated slice is rendered directly
   const processedVideos = videos || [];
+  const showFeaturedSpotlight =
+    selectedCategory === 'All' &&
+    !searchQuery &&
+    page === 1 &&
+    Array.isArray(featuredMovies) &&
+    featuredMovies.length > 0;
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-5 pb-4 space-y-5">
@@ -60,6 +67,43 @@ export default function Home({
       <div className="adcast-inline-placement w-full min-w-0 my-2 flex justify-center">
           <AdSlot slotId="slot_top_banner" className="w-full" />
       </div>
+
+      {/* 2. Featured Movies Premiere Spotlight (Homepage Page 1 only) */}
+      {showFeaturedSpotlight && (
+        <section aria-label="Featured Movies" className="space-y-3 pt-1">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-slate-800 dark:text-slate-200 flex items-center gap-2">
+              <i className="ri-vip-crown-fill not-italic text-amber-400 text-base"></i>
+              <span>Featured Movies</span>
+              <span className="text-[10px] font-sans font-bold tabular-nums px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-500 border border-amber-500/20">
+                {featuredMovies.length}
+              </span>
+            </h2>
+            {typeof onSelectCategory === 'function' && (
+              <button
+                type="button"
+                onClick={() => onSelectCategory('Movies')}
+                className="text-[11px] font-bold text-rose-500 hover:text-rose-400 transition-colors flex items-center gap-1 cursor-pointer"
+              >
+                <span>All Movies</span>
+                <i className="ri-arrow-right-s-line not-italic text-sm"></i>
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
+            {featuredMovies.map((movie) => (
+              <VideoCard
+                key={`featured-${movie.id}`}
+                video={movie}
+                onSelect={onSelectVideo}
+                onBookmarkToggle={onBookmarkToggle}
+                isBookmarked={isBookmarked(movie.id)}
+              />
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* 2.5 Pick Up Where You Left Off (Recently Watched Shelf) */}
       {!searchQuery && history.length > 0 && (

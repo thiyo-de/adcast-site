@@ -205,6 +205,36 @@ export const api = {
     }
   },
 
+  async getFeaturedMovies(limit = 4) {
+    const safeLimit = Math.max(1, Math.min(12, Number(limit) || 4));
+    const localFeatured = () =>
+      (store.getVideos() || [])
+        .filter((v) => v && v.category === 'Movies' && v.is_featured && v.is_active !== false)
+        .slice(0, safeLimit);
+
+    const supabase = getSupabaseClient();
+    if (!supabase) return localFeatured();
+
+    try {
+      const { data, error } = await supabase
+        .from('videos')
+        .select('*')
+        .eq('category', 'Movies')
+        .eq('is_featured', true)
+        .or('is_active.eq.true,is_active.is.null')
+        .or('publication_state.eq.published,publication_state.is.null')
+        .order('created_at', { ascending: false })
+        .limit(safeLimit);
+
+      if (error || !Array.isArray(data)) {
+        return localFeatured();
+      }
+      return data;
+    } catch {
+      return localFeatured();
+    }
+  },
+
   async getVideosPage({ page = 1, pageSize = 20, category = 'All', search = '', sort = 'newest' } = {}) {
     const resolved = resolveCatalogSelection(category, search, sort);
     const activeCategory = resolved.category;

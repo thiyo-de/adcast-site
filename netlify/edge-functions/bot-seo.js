@@ -247,7 +247,13 @@ export function renderStaticBotHtml({ route, origin = SITE_ORIGIN }) {
 </html>`;
 }
 
-export function renderCatalogBotHtml({ videos = [], category = 'All', page = 1, search = '', pageSize = 20, origin = SITE_ORIGIN }) {
+function renderBotListItemHtml(v, cleanOrigin, fallbackImageUrl) {
+  const href = `${cleanOrigin}${buildWatchPath(v)}`;
+  const thumb = /^https?:\/\//i.test(v.thumbnail_url || '') ? v.thumbnail_url.trim() : fallbackImageUrl;
+  return `      <li><a href="${escapeHtml(href)}"><img src="${escapeHtml(thumb)}" alt="${escapeHtml(v.title)}" width="320" height="180" /> ${escapeHtml(v.title)}</a> (${escapeHtml(v.category || 'Stream')} • ${escapeHtml(v.duration || 'HD')})</li>`;
+}
+
+export function renderCatalogBotHtml({ videos = [], featuredMovies = [], category = 'All', page = 1, search = '', pageSize = 20, origin = SITE_ORIGIN }) {
   const cleanOrigin = origin.replace(/\/+$/, '');
   const isSpecificCat = category && category !== 'All';
   const cleanSearch = String(search || '').trim();
@@ -262,12 +268,13 @@ export function renderCatalogBotHtml({ videos = [], category = 'All', page = 1, 
   const imageUrl = `${cleanOrigin}/icon.png`;
   const safeWebsiteJsonLd = JSON.stringify(buildWebsiteJsonLd(cleanOrigin)).replace(/</g, '\\u003c');
 
+  const showFeaturedSection = !isSpecificCat && !cleanSearch && page === 1 && Array.isArray(featuredMovies) && featuredMovies.length > 0;
+  const featuredHtml = showFeaturedSection
+    ? `    <section aria-label="Featured Movies">\n      <h2>Featured Movies</h2>\n      <ul>\n${featuredMovies.map((v) => renderBotListItemHtml(v, cleanOrigin, imageUrl)).join('\n')}\n      </ul>\n    </section>\n`
+    : '';
+
   const itemsHtml = (videos || [])
-    .map((v) => {
-      const href = `${cleanOrigin}${buildWatchPath(v)}`;
-      const thumb = /^https?:\/\//i.test(v.thumbnail_url || '') ? v.thumbnail_url.trim() : imageUrl;
-      return `      <li><a href="${escapeHtml(href)}"><img src="${escapeHtml(thumb)}" alt="${escapeHtml(v.title)}" width="320" height="180" /> ${escapeHtml(v.title)}</a> (${escapeHtml(v.category || 'Stream')} • ${escapeHtml(v.duration || 'HD')})</li>`;
-    })
+    .map((v) => renderBotListItemHtml(v, cleanOrigin, imageUrl))
     .join('\n');
 
   const categoriesHtml = [
@@ -309,7 +316,7 @@ export function renderCatalogBotHtml({ videos = [], category = 'All', page = 1, 
     <nav>${categoriesHtml}</nav>
   </header>
   <main>
-    <ul>
+${featuredHtml}    <ul>
 ${itemsHtml}
     </ul>
     ${hasNextPage ? `<p><a href="${escapeHtml(nextPageHref)}">Next Page</a></p>` : ''}
@@ -339,6 +346,23 @@ async function fetchVideoById(videoId) {
   if (!res.ok) return null;
   const rows = await res.json();
   return Array.isArray(rows) && rows[0] ? rows[0] : null;
+}
+
+async function fetchFeaturedMovies(limit = 4) {
+  const { url, key } = getSupabaseRestConfig();
+  const endpoint =
+    `${url}/rest/v1/videos` +
+    `?select=id,title,thumbnail_url,category,duration,created_at` +
+    `&category=eq.Movies&is_featured=eq.true` +
+    `&and=(or(is_active.eq.true,is_active.is.null),or(publication_state.eq.published,publication_state.is.null),or(health_state.neq.quarantined,health_state.is.null))` +
+    `&order=created_at.desc&limit=${Math.max(1, Math.min(12, Number(limit) || 4))}`;
+
+  const res = await fetch(endpoint, {
+    headers: { apikey: key, Authorization: `Bearer ${key}`, Accept: 'application/json' }
+  });
+  if (!res.ok) return [];
+  const rows = await res.json();
+  return Array.isArray(rows) ? rows : [];
 }
 
 async function fetchCatalogPage(category = 'All', page = 1, { sort = 'newest', search = '' } = {}) {
@@ -418,9 +442,14 @@ export async function handleBotSeoRequest(request, context = { next: () => new R
     const search = url.searchParams.get('search') || '';
     const sort = url.searchParams.get('sort') || 'newest';
     const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10) || 1);
-    const videos = await fetchCatalog(category, page, { sort, search }).catch(() => []);
+    const shouldIncludeFeatured = (!category || category === 'All') && !search.trim() && page === 1;
+    const fetchFeatured = deps.fetchFeaturedMovies || (deps.fetchCatalogPage ? async () => [] : fetchFeaturedMovies);
+    const [videos, featuredMovies] = await Promise.all([
+      fetchCatalog(category, page, { sort, search }).catch(() => []),
+      shouldIncludeFeatured ? fetchFeatured(4).catch(() => []) : Promise.resolve([])
+    ]);
     const isEmptyExtraPage = page > 1 && (!Array.isArray(videos) || videos.length === 0);
-    const html = renderCatalogBotHtml({ videos, category, page, search, pageSize: 20, origin });
+    const html = renderCatalogBotHtml({ videos, featuredMovies, category, page, search, pageSize: 20, origin });
     return buildBotHtmlResponse(html, isEmptyExtraPage ? 404 : 200);
   }
 

@@ -128,3 +128,38 @@ test('setStaticRouteSEO updates canonical for legal pages and updateVideoSEO pre
   assert.equal(ld.duration, 'PT45S');
   assert.ok(!ld.keywords.includes('fuck leaks video'));
 });
+
+test('bot-seo renders Featured Movies spotlight on Homepage Page 1 only without leaking into page 2', async () => {
+  const featured = [
+    {
+      id: 'feat-1',
+      title: 'Avengers: Doomsday (2026) Full Movie',
+      category: 'Movies',
+      thumbnail_url: 'https://cdn.example.com/doomsday.jpg',
+      duration: '2:30:00'
+    }
+  ];
+  const adultFeed = [
+    { id: 't1', title: 'Trending Clip', category: 'Trending', thumbnail_url: 'https://cdn.example.com/t.jpg', duration: '05:00' }
+  ];
+
+  const homeRes = await handleBotSeoRequest(
+    new Request('https://hornyleaks.site/', { headers: { 'user-agent': 'Googlebot/2.1' } }),
+    undefined,
+    {
+      fetchCatalogPage: async () => adultFeed,
+      fetchFeaturedMovies: async () => featured
+    }
+  );
+  assert.equal(homeRes.status, 200);
+  const homeHtml = await homeRes.text();
+  assert.ok(homeHtml.includes('<section aria-label="Featured Movies">'));
+  assert.ok(homeHtml.includes('https://hornyleaks.site/watch/avengers-doomsday-2026-full-movie--feat-1'));
+  assert.ok(homeHtml.indexOf('Featured Movies') < homeHtml.indexOf('Trending Clip'));
+
+  const page2Html = renderCatalogBotHtml({ videos: adultFeed, featuredMovies: featured, category: 'All', page: 2 });
+  assert.ok(!page2Html.includes('<section aria-label="Featured Movies">'));
+
+  const moviesCatHtml = renderCatalogBotHtml({ videos: featured, featuredMovies: featured, category: 'Movies', page: 1 });
+  assert.ok(!moviesCatHtml.includes('<section aria-label="Featured Movies">'));
+});

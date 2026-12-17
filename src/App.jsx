@@ -118,6 +118,7 @@ export default function App() {
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [hasInitiallyLoaded, setHasInitiallyLoaded] = useState(false);
   const [categoryCounts, setCategoryCounts] = useState({});
+  const [featuredMovies, setFeaturedMovies] = useState([]);
   const [bookmarks, setBookmarks] = useState(store.getBookmarks());
   const [isBookmarksOpen, setIsBookmarksOpen] = useState(false);
   const [isDevMode, setIsDevMode] = useState(store.isDevMode());
@@ -132,7 +133,11 @@ export default function App() {
 
     let path = '/';
     if (view === 'watch' && videoId) {
-      const matchedVideo = videoObj || videos.find((v) => v.id === videoId) || store.getVideoById(videoId);
+      const matchedVideo =
+        videoObj ||
+        videos.find((v) => v.id === videoId) ||
+        featuredMovies.find((v) => v.id === videoId) ||
+        store.getVideoById(videoId);
       path = matchedVideo ? buildWatchPath(matchedVideo) : `/watch/${encodeURIComponent(videoId)}`;
     } else if (view === 'admin') {
       path = '/admin';
@@ -257,8 +262,12 @@ export default function App() {
 
   const loadCategoryCounts = async () => {
     try {
-      const counts = await api.getCategoryCounts();
+      const [counts, featured] = await Promise.all([
+        api.getCategoryCounts(),
+        api.getFeaturedMovies(4)
+      ]);
       setCategoryCounts(counts || {});
+      setFeaturedMovies(Array.isArray(featured) ? featured : []);
     } catch (err) {
       console.warn('Initial category counts load notice:', err);
     }
@@ -428,6 +437,7 @@ export default function App() {
             isBookmarked={(id) => bookmarks.includes(id)}
             selectedCategory={selectedCategory}
             onSelectCategory={setSelectedCategory}
+            featuredMovies={featuredMovies}
           />
         )}
 
