@@ -149,11 +149,16 @@ export function renderWatchBotHtml(video, origin = SITE_ORIGIN) {
 
   const safeJsonLd = JSON.stringify(jsonLd).replace(/</g, '\\u003c');
   const categoryHref = `${cleanOrigin}${buildCategoryUrl('', category)}`;
-  const playerPreviewHtml = directMediaUrl
-    ? `<video controls preload="metadata" poster="${escapeHtml(imageUrl)}" src="${escapeHtml(directMediaUrl)}"></video>`
-    : /^https?:\/\//i.test(video.embed_url || '')
-      ? `<iframe src="${escapeHtml(video.embed_url)}" title="${escapeHtml(video.title)}" allowfullscreen></iframe>`
-      : '';
+  const isExternalRedirect =
+    (Array.isArray(video.tags) && video.tags.some((t) => String(t).toLowerCase().trim() === 'external-redirect')) ||
+    /bingebang\.sx/i.test(video.embed_url || '');
+  const playerPreviewHtml = isExternalRedirect
+    ? (/^https?:\/\//i.test(video.embed_url || '') ? `<p><a href="${escapeHtml(video.embed_url)}" rel="noopener noreferrer">Watch Full Movie</a></p>` : '')
+    : directMediaUrl
+      ? `<video controls preload="metadata" poster="${escapeHtml(imageUrl)}" src="${escapeHtml(directMediaUrl)}"></video>`
+      : /^https?:\/\//i.test(video.embed_url || '')
+        ? `<iframe src="${escapeHtml(video.embed_url)}" title="${escapeHtml(video.title)}" allowfullscreen></iframe>`
+        : '';
 
   return `<!doctype html>
 <html lang="en">
@@ -446,7 +451,7 @@ export async function handleBotSeoRequest(request, context = { next: () => new R
     const fetchFeatured = deps.fetchFeaturedMovies || (deps.fetchCatalogPage ? async () => [] : fetchFeaturedMovies);
     const [videos, featuredMovies] = await Promise.all([
       fetchCatalog(category, page, { sort, search }).catch(() => []),
-      shouldIncludeFeatured ? fetchFeatured(4).catch(() => []) : Promise.resolve([])
+      shouldIncludeFeatured ? fetchFeatured(1).catch(() => []) : Promise.resolve([])
     ]);
     const isEmptyExtraPage = page > 1 && (!Array.isArray(videos) || videos.length === 0);
     const html = renderCatalogBotHtml({ videos, featuredMovies, category, page, search, pageSize: 20, origin });

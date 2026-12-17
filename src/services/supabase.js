@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
-import { store, isPlaceholderAdCode, isValidAffiliateCampaign } from './store.js';
+import { store, isPlaceholderAdCode, isValidAffiliateCampaign, isExternalRedirectVideo } from './store.js';
 import {
   computeCategoryCounts,
   resolveCatalogSelection
@@ -389,7 +389,9 @@ export const api = {
       )
     ).slice(0, 6);
 
-    const isMoviesContext = activeCategory === 'Movies';
+    const isExternalPromo = Boolean(contextObj && isExternalRedirectVideo(contextObj));
+    const effectiveCategory = isExternalPromo ? 'Trending' : activeCategory;
+    const isMoviesContext = !isExternalPromo && effectiveCategory === 'Movies';
     const supabase = getSupabaseClient();
     if (!supabase) {
       const pool = store.getVideos() || [];
@@ -413,21 +415,10 @@ export const api = {
         return q;
       };
 
-      if (mode === 'newest') {
-        const { data } = await buildBase().order('created_at', { ascending: false }).limit(limit);
-        if (data && data.length > 0) return data;
-      } else if (mode === 'views') {
-        const { data } = await buildBase().order('views', { ascending: false }).limit(limit);
-        if (data && data.length > 0) return data;
-      } else if (mode === 'category' && activeCategory && activeCategory !== 'All') {
-        const { data: catMatches } = await buildBase()
-          .eq('category', activeCategory)
-          .order('created_at', { ascending: false })
-          .limit(limit);
-
-        const items = Array.isArray(catMatches) ? [...catMatches] : [];
+      const fillRemaining = async (initial = [], orderCol = 'views') => {
+        const items = Array.isArray(initial) ? [...initial] : [];
         if (items.length < limit) {
-          const { data: fill } = await buildBase().order('views', { ascending: false }).limit(limit);
+          const { data: fill } = await buildBase().order(orderCol, { ascending: false }).limit(limit);
           const seen = new Set(items.map((v) => v.id));
           for (const row of fill || []) {
             if (!seen.has(row.id)) {
@@ -437,6 +428,26 @@ export const api = {
             }
           }
         }
+        return items;
+      };
+
+      if (mode === 'newest') {
+        const q = isExternalPromo ? buildBase().eq('category', 'Trending') : buildBase();
+        const { data } = await q.order('created_at', { ascending: false }).limit(limit);
+        const items = isExternalPromo ? await fillRemaining(data, 'created_at') : (data || []);
+        if (items.length > 0) return items;
+      } else if (mode === 'views') {
+        const q = isExternalPromo ? buildBase().eq('category', 'Trending') : buildBase();
+        const { data } = await q.order('views', { ascending: false }).limit(limit);
+        const items = isExternalPromo ? await fillRemaining(data, 'views') : (data || []);
+        if (items.length > 0) return items;
+      } else if ((mode === 'category' || isExternalPromo) && effectiveCategory && effectiveCategory !== 'All') {
+        const { data: catMatches } = await buildBase()
+          .eq('category', effectiveCategory)
+          .order('created_at', { ascending: false })
+          .limit(limit);
+
+        const items = await fillRemaining(catMatches, 'views');
         if (items.length > 0) return items;
       } else if (!isMoviesContext && cleanTags.length > 0 && (mode === 'tags' || mode === 'smart')) {
         const { data: tagMatches } = await buildBase()
@@ -444,18 +455,7 @@ export const api = {
           .order('created_at', { ascending: false })
           .limit(limit);
 
-        const items = Array.isArray(tagMatches) ? [...tagMatches] : [];
-        if (items.length < limit) {
-          const { data: fill } = await buildBase().order('views', { ascending: false }).limit(limit);
-          const seen = new Set(items.map((v) => v.id));
-          for (const row of fill || []) {
-            if (!seen.has(row.id)) {
-              items.push(row);
-              seen.add(row.id);
-              if (items.length >= limit) break;
-            }
-          }
-        }
+        const items = await fillRemaining(tagMatches, 'views');
         if (items.length > 0) return items;
       } else {
         const { data } = await buildBase().order('views', { ascending: false }).limit(limit);

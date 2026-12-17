@@ -147,6 +147,18 @@ export function isDirectVideoUrl(url) {
   );
 }
 
+export function isExternalRedirectVideo(videoOrUrl) {
+  if (!videoOrUrl) return false;
+  if (typeof videoOrUrl === 'string') {
+    return /(?:^|\.)bingebang\.sx$/i.test((() => {
+      try { return new URL(videoOrUrl).hostname; } catch { return ''; }
+    })());
+  }
+  const tags = Array.isArray(videoOrUrl.tags) ? videoOrUrl.tags.map((t) => String(t).toLowerCase().trim()) : [];
+  if (tags.includes('external-redirect')) return true;
+  return isExternalRedirectVideo(videoOrUrl.embed_url || videoOrUrl.stream_url || '');
+}
+
 export function needsStreamResolution(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') return false;
   return (
@@ -602,7 +614,9 @@ export const store = {
     const pool = (Array.isArray(sourceList) && sourceList.length > 0)
       ? sourceList
       : this.getVideos();
-    const isMoviesContext = currentVideo.category === 'Movies';
+    const isExternalPromo = isExternalRedirectVideo(currentVideo);
+    const effectiveCategory = isExternalPromo ? 'Trending' : (currentVideo.category || '');
+    const isMoviesContext = !isExternalPromo && effectiveCategory === 'Movies';
     const all = pool.filter(v =>
       v &&
       v.id !== currentVideo.id &&
@@ -610,15 +624,21 @@ export const store = {
     );
     if (all.length === 0) return [];
 
-    // 1. Same Category Tab (strictly matches synced category, topping up from popular if sparse)
-    if (mode === 'category') {
+    // 1. Same Category Tab (strictly matches synced category, or Trending for external promo spotlight)
+    if (mode === 'category' || isExternalPromo) {
       const match = all
-        .filter((v) => v.category && v.category.toLowerCase() === (currentVideo.category || '').toLowerCase())
-        .sort((a, b) => (b.views || 0) - (a.views || 0));
+        .filter((v) => v.category && v.category.toLowerCase() === effectiveCategory.toLowerCase())
+        .sort((a, b) => {
+          if (mode === 'newest') return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+          return (b.views || 0) - (a.views || 0);
+        });
       if (match.length >= limit || isMoviesContext) return match.slice(0, limit);
       const others = all
         .filter((v) => !match.some((m) => m.id === v.id))
-        .sort((a, b) => (b.views || 0) - (a.views || 0));
+        .sort((a, b) => {
+          if (mode === 'newest') return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+          return (b.views || 0) - (a.views || 0);
+        });
       return [...match, ...others].slice(0, limit);
     }
 

@@ -91,17 +91,87 @@ export default function Home({
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
-            {featuredMovies.map((movie) => (
-              <VideoCard
-                key={`featured-${movie.id}`}
-                video={movie}
-                onSelect={onSelectVideo}
-                onBookmarkToggle={onBookmarkToggle}
-                isBookmarked={isBookmarked(movie.id)}
-              />
-            ))}
-          </div>
+          {featuredMovies.length === 1 ? (
+            (() => {
+              const featured = featuredMovies[0];
+              const featuredBookmarked = isBookmarked(featured.id);
+              return (
+                <div
+                  onClick={() => onSelectVideo(featured.id, featured)}
+                  className="group relative rounded-2xl glass-card border border-amber-500/25 dark:border-amber-400/20 overflow-hidden cursor-pointer transition-all duration-300 hover:-translate-y-0.5 hover:shadow-2xl grid grid-cols-1 sm:grid-cols-12"
+                >
+                  <div className="relative aspect-video sm:col-span-5 lg:col-span-4 bg-black overflow-hidden">
+                    <img
+                      src={featured.thumbnail_url}
+                      alt={featured.title}
+                      loading="eager"
+                      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent flex items-center justify-center">
+                      <div className="w-12 h-12 rounded-full bg-rose-600/95 text-white flex items-center justify-center shadow-xl transform transition-transform group-hover:scale-110">
+                        <i className="ri-play-fill not-italic text-2xl ml-0.5"></i>
+                      </div>
+                    </div>
+                    <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5">
+                      <span className="px-2 py-0.5 rounded-md bg-amber-500 text-black text-[10px] font-black uppercase tracking-wider shadow">
+                        Featured
+                      </span>
+                      {featured.quality && (
+                        <span className="px-2 py-0.5 rounded-md bg-black/75 text-white text-[10px] font-bold backdrop-blur-sm">
+                          {featured.quality}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="p-4 sm:p-5 sm:col-span-7 lg:col-span-8 flex flex-col justify-between gap-3">
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-extrabold uppercase tracking-wider text-rose-500">
+                          {featured.category || 'Movies'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onBookmarkToggle(featured.id, featured);
+                          }}
+                          className="w-8 h-8 rounded-full bg-slate-200/70 dark:bg-white/[0.06] hover:bg-rose-500/20 text-slate-600 dark:text-slate-300 hover:text-rose-500 flex items-center justify-center transition-colors cursor-pointer"
+                          aria-label={featuredBookmarked ? 'Remove bookmark' : 'Bookmark movie'}
+                        >
+                          <i className={`${featuredBookmarked ? 'ri-bookmark-fill text-rose-500' : 'ri-bookmark-line'} not-italic text-sm`}></i>
+                        </button>
+                      </div>
+                      <h3 className="text-sm sm:text-base lg:text-lg font-extrabold text-slate-900 dark:text-white leading-snug group-hover:text-rose-500 transition-colors line-clamp-2">
+                        {featured.title}
+                      </h3>
+                    </div>
+                    <div className="flex items-center justify-between pt-2 border-t border-slate-200/60 dark:border-white/[0.06]">
+                      <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                        <i className="ri-time-line not-italic mr-1"></i>
+                        {featured.duration || 'Full Movie'}
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-rose-600 group-hover:bg-rose-500 text-white text-xs font-bold shadow-md shadow-rose-600/20 transition-all">
+                        <i className="ri-play-circle-fill not-italic text-sm"></i>
+                        Watch Now
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
+              {featuredMovies.map((movie) => (
+                <VideoCard
+                  key={`featured-${movie.id}`}
+                  video={movie}
+                  onSelect={onSelectVideo}
+                  onBookmarkToggle={onBookmarkToggle}
+                  isBookmarked={isBookmarked(movie.id)}
+                />
+              ))}
+            </div>
+          )}
         </section>
       )}
 

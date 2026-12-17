@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { store, useAdSettings, parseToEmbedUrl, isDirectVideoUrl, needsStreamResolution, resolveStreamUrl } from '../services/store';
+import { store, useAdSettings, parseToEmbedUrl, isDirectVideoUrl, isExternalRedirectVideo, needsStreamResolution, resolveStreamUrl } from '../services/store';
 import { useAdBlock } from '../services/adBlockContext';
 import { resolveVastAd, vastSkipSeconds } from '../utils/vast';
 
@@ -20,6 +20,7 @@ export default function VideoPlayer({ video, onEnded }) {
   const prerollCooldownRecordedRef = useRef(false);
   const firedTrackingRef = useRef(new Set());
   const firedImpressionRef = useRef(false);
+  const playStartedRef = useRef(false);
 
   const adSettings = useAdSettings();
   const preRollSlot = adSettings['slot_video_preroll'];
@@ -147,6 +148,7 @@ export default function VideoPlayer({ video, onEnded }) {
     prerollCooldownRecordedRef.current = false;
     firedTrackingRef.current.clear();
     firedImpressionRef.current = false;
+    playStartedRef.current = false;
   }, [video?.id]);
 
   // Pre-fetch VAST ad on mount/video change if 5-minute cooldown has passed
@@ -186,6 +188,8 @@ export default function VideoPlayer({ video, onEnded }) {
   }, [showPreRoll]);
 
   const handleStartPlay = async () => {
+    if (playStartedRef.current) return;
+    playStartedRef.current = true;
     if (video) {
       store.addToHistory(video);
     }
@@ -194,6 +198,7 @@ export default function VideoPlayer({ video, onEnded }) {
     if (typeof verifyBeforePlayback === 'function') {
       const isAllowed = await verifyBeforePlayback();
       if (!isAllowed) {
+        playStartedRef.current = false;
         return;
       }
     }
@@ -343,6 +348,12 @@ export default function VideoPlayer({ video, onEnded }) {
           className="absolute inset-0 z-20 flex items-center justify-center bg-cover bg-center cursor-pointer group"
           style={{ backgroundImage: `url(${video.thumbnail_url})` }}
           onClick={handleStartPlay}
+          onPointerUp={(e) => {
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
+            window.setTimeout(() => {
+              handleStartPlay();
+            }, 60);
+          }}
         >
           <div className="absolute inset-0 bg-black/60 backdrop-blur-[1px] transition-all duration-300 group-hover:bg-black/40" />
 
@@ -494,7 +505,14 @@ export default function VideoPlayer({ video, onEnded }) {
           {/* Bottom-Right Skip Button */}
           {countdown !== null && <div className="absolute bottom-4 right-4 z-40">
             <button
+              type="button"
               onClick={handleSkipAd}
+              onPointerUp={(e) => {
+                if (!canSkip || (e.pointerType === 'mouse' && e.button !== 0)) return;
+                window.setTimeout(() => {
+                  handleSkipAd();
+                }, 60);
+              }}
               disabled={!canSkip}
               className={`flex items-center gap-1.5 min-h-[44px] px-5 py-2.5 rounded-full text-xs font-bold transition-all active:scale-95 ${
                 canSkip
@@ -503,8 +521,8 @@ export default function VideoPlayer({ video, onEnded }) {
               }`}
               aria-label={canSkip ? 'Skip ad now' : `Skip ad in ${countdown} seconds`}
             >
-              <i className="ri-skip-forward-fill not-italic text-sm"></i>
-              <span>{canSkip ? 'Skip Ad' : `Skip in ${countdown}s`}</span>
+              <i className="ri-skip-forward-fill not-italic text-sm pointer-events-none"></i>
+              <span className="pointer-events-none">{canSkip ? 'Skip Ad' : `Skip in ${countdown}s`}</span>
             </button>
           </div>}
         </div>
@@ -513,7 +531,40 @@ export default function VideoPlayer({ video, onEnded }) {
       {/* 3. Actual Video Playback (Optimized for Mobile) */}
       {isPlaying && !showPreRoll && (
         <>
-          {playbackError ? (
+          {isExternalRedirectVideo(video) ? (
+            <div className="absolute inset-0 z-30 bg-black flex flex-col items-center justify-center p-6 text-center overflow-hidden">
+              {video?.thumbnail_url && (
+                <img
+                  src={video.thumbnail_url}
+                  alt={video.title || 'Movie backdrop'}
+                  className="absolute inset-0 w-full h-full object-cover opacity-35 blur-xs scale-105 pointer-events-none"
+                />
+              )}
+              <div className="absolute inset-0 bg-gradient-to-t from-black via-black/75 to-black/60 pointer-events-none" />
+              <div className="relative z-10 max-w-md flex flex-col items-center gap-3">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-400/30 text-amber-300 text-[11px] font-bold uppercase tracking-wider">
+                  <i className="ri-hd-line not-italic text-sm"></i>
+                  Full HD Stream Ready
+                </span>
+                <h4 className="text-base sm:text-lg font-extrabold text-white line-clamp-2 drop-shadow">
+                  {video.title}
+                </h4>
+                <a
+                  href={video.embed_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2.5 px-7 py-3.5 rounded-full bg-gradient-to-r from-amber-500 via-orange-500 to-rose-600 hover:brightness-110 text-white text-sm sm:text-base font-extrabold shadow-xl shadow-orange-500/30 transition-all active:scale-95"
+                >
+                  <i className="ri-play-circle-fill not-italic text-xl"></i>
+                  <span>Watch Full Movie Now</span>
+                  <i className="ri-external-link-line not-italic text-base opacity-90"></i>
+                </a>
+                <p className="text-[11px] text-slate-300/90">
+                  Opens full HD movie player in a new tab.
+                </p>
+              </div>
+            </div>
+          ) : playbackError ? (
             <div className="absolute inset-0 z-30 bg-black/95 flex flex-col items-center justify-center p-6 text-center space-y-3">
               <div className="w-12 h-12 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-500 flex items-center justify-center text-2xl">
                 <i className="ri-error-warning-line not-italic"></i>

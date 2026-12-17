@@ -3,7 +3,7 @@ import VideoPlayer from '../components/VideoPlayer';
 import VideoCard from '../components/VideoCard';
 import AdSlot from '../components/AdSlot';
 import { showRecommendationAdAfter } from '../services/adRendering';
-import { store, FALLBACK_THUMB } from '../services/store';
+import { store, FALLBACK_THUMB, isExternalRedirectVideo } from '../services/store';
 import { api } from '../services/supabase';
 import { updateVideoSEO, resetDefaultSEO, set404SEO, buildWatchPath, getPlatformFallbackUrl } from '../utils/seo';
 
@@ -512,23 +512,30 @@ export default function Watch({
             {/* Equal-sized controls: two columns on phones, one row on larger screens. */}
             <div role="group" aria-label="Recommendation filters" className="min-w-0 w-full md:max-w-2xl grid grid-cols-2 md:grid-cols-4 auto-rows-fr gap-2 pt-1">
               {(() => {
+                const isExternalPromo = isExternalRedirectVideo(video);
+                const displayCategory = isExternalPromo ? 'Trending' : (video.category || 'this category');
                 const categoryIcon =
-                  video.category === 'Movies'
+                  displayCategory === 'Movies'
                     ? 'ri-film-fill'
-                    : video.category === 'Hardcore'
+                    : displayCategory === 'Hardcore'
                     ? 'ri-flashlight-fill'
-                    : video.category === 'Indian Leaks'
+                    : displayCategory === 'Indian Leaks'
                     ? 'ri-flag-fill'
-                    : video.category === 'Creator Leaks'
+                    : displayCategory === 'Creator Leaks'
                     ? 'ri-shield-star-fill'
-                    : video.category === 'Amateur'
+                    : displayCategory === 'Amateur'
                     ? 'ri-camera-lens-fill'
                     : 'ri-fire-fill';
 
                 return [
                   { id: 'smart', label: 'All Related', icon: 'ri-magic-line' },
                   { id: 'views', label: 'Most Viewed', icon: 'ri-fire-fill' },
-                  { id: 'category', label: 'Same Category', description: `More in ${video.category || 'this category'}`, icon: categoryIcon },
+                  {
+                    id: 'category',
+                    label: isExternalPromo ? 'Trending' : 'Same Category',
+                    description: `More in ${displayCategory}`,
+                    icon: categoryIcon
+                  },
                   { id: 'newest', label: 'Newest', icon: 'ri-flashlight-line' }
                 ];
               })().map((tab) => {

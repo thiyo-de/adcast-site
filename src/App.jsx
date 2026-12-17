@@ -264,7 +264,7 @@ export default function App() {
     try {
       const [counts, featured] = await Promise.all([
         api.getCategoryCounts(),
-        api.getFeaturedMovies(4)
+        api.getFeaturedMovies(1)
       ]);
       setCategoryCounts(counts || {});
       setFeaturedMovies(Array.isArray(featured) ? featured : []);

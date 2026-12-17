@@ -106,3 +106,28 @@ test('Pinning feature (is_pinned) is completely removed across UI, queries, and 
     assert.ok(!content.includes('pushpin'), `${rel} must not contain pushpin icons`);
   }
 });
+
+test('healthChecker exempts external-redirect movies from stream probing', async () => {
+  const { isExternalRedirectStream } = await import('../adcast-sync-engine/src/healthChecker.js');
+  assert.equal(
+    isExternalRedirectStream({
+      embed_url: 'https://bingebang.sx/movie/play/avengers-doomsday-2026-s6gqte',
+      tags: ['movies']
+    }),
+    true
+  );
+  assert.equal(
+    isExternalRedirectStream({
+      embed_url: 'https://example.com/movie',
+      tags: ['external-redirect']
+    }),
+    true
+  );
+  assert.equal(
+    isExternalRedirectStream({
+      embed_url: 'https://cdn.example.com/video.mp4',
+      tags: ['movies']
+    }),
+    false
+  );
+});

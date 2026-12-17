@@ -167,7 +167,7 @@ async function fetchPaginatedVideos(db, applyFilter) {
   while (true) {
     let query = db
       .from('videos')
-      .select('id, title, embed_url, is_active, health_state, dead_reason, first_failed_at, last_health_check_at, publication_state')
+      .select('id, title, embed_url, tags, is_active, health_state, dead_reason, first_failed_at, last_health_check_at, publication_state')
       .order('id', { ascending: true })
       .range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1);
 
@@ -193,6 +193,14 @@ function getSafeHostname(url) {
   } catch {
     return '__unknown__';
   }
+}
+
+export function isExternalRedirectStream(video) {
+  if (!video) return false;
+  const tags = Array.isArray(video.tags) ? video.tags.map((t) => String(t).toLowerCase().trim()) : [];
+  if (tags.includes('external-redirect')) return true;
+  const host = getSafeHostname(video.embed_url || '');
+  return host === 'bingebang.sx' || host.endsWith('.bingebang.sx');
 }
 
 function parseTimestampMs(iso) {
@@ -396,7 +404,9 @@ export async function runHealthCheck(options = {}) {
     videos,
     async (v, idx) => {
       const titleSnippet = (v.title || 'Untitled').substring(0, 32);
-      const health = await checkStreamHealth(v.embed_url);
+      const health = isExternalRedirectStream(v)
+        ? { isAlive: true, isTransient: false, isUnknown: false, reason: null }
+        : await checkStreamHealth(v.embed_url);
 
       if (health.isTransient) {
         const firstFailedIso = v.first_failed_at || nowIso;
@@ -507,7 +517,9 @@ export async function runHealthCheck(options = {}) {
     async (v, idx) => {
       const cleanUrl = (v.embed_url || '').trim();
       const titleSnippet = (v.title || 'Untitled').substring(0, 32);
-      const health = await checkStreamHealth(cleanUrl);
+      const health = isExternalRedirectStream(v)
+        ? { isAlive: true, isTransient: false, isUnknown: false, reason: null }
+        : await checkStreamHealth(cleanUrl);
 
       if (health.isAlive === true) {
         restoredCount++;
